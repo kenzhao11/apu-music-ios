@@ -19,9 +19,9 @@ final class MusicSmokeTests: XCTestCase {
         screenshot("首页")
 
         app.buttons["搜索音乐"].tap()
-        let searchField = app.searchFields.firstMatch
+        let searchField = app.descendants(matching: .any)["搜索输入框"]
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
-        searchField.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         searchField.typeText("hello")
         let firstHello = app.buttons.matching(identifier: "歌曲-Hello").element(boundBy: 0)
         XCTAssertTrue(firstHello.waitForExistence(timeout: 8))
@@ -54,7 +54,7 @@ final class MusicSmokeTests: XCTestCase {
     func testBuild11SearchEntryFocusBestArtistAndCancel() {
         XCTAssertTrue(app.staticTexts["为你精选"].waitForExistence(timeout: 15))
         app.buttons["搜索音乐"].tap()
-        let field = app.textFields["搜索输入框"]
+        let field = app.descendants(matching: .any)["搜索输入框"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertTrue(field.isHittable)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -70,10 +70,10 @@ final class MusicSmokeTests: XCTestCase {
         let lyrics = app.buttons["展开歌词"]
         XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
         lyrics.tap()
-        XCTAssertTrue(app.otherElements["全屏歌词"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["关闭歌词"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["上一首"].exists)
         XCTAssertFalse(app.buttons["下一首"].exists)
-        XCTAssertTrue(app.buttons["关闭歌词"].exists)
+        XCTAssertTrue(app.buttons["歌词播放控制"].exists)
         XCTAssertTrue(app.sliders.firstMatch.exists)
     }
 

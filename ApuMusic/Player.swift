@@ -24,6 +24,7 @@ final class PlaybackLyrics: ObservableObject {
     @Published var text = ""
     @Published var lines: [LyricLine] = []
     @Published var currentIndex = 0
+    var hasLyrics: Bool { !lines.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func follow(position: Double) {
         let index = LyricTimeline.index(at: position, in: lines)

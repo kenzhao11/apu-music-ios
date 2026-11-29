@@ -8,7 +8,7 @@ import SwiftUI
 /// would still redraw a row dozens of times per second.
 enum DownloadProgressGate {
     static let minimumDelta = 0.01
-    static let minimumInterval: TimeInterval = 0.35
+    static let minimumInterval: TimeInterval = 0.25
 
     static func shouldPublish(previous: Double?, next: Double, elapsed: TimeInterval) -> Bool {
         guard next.isFinite, next >= 0 else { return false }
@@ -40,6 +40,9 @@ final class TrackDownload: ObservableObject, Identifiable {
     /// Publishes only when the value moved enough to matter.
     func publish(_ value: Double) {
         let elapsed = Date().timeIntervalSince(lastPublishedAt)
+        // Keep actual UI updates below three per second even though the pure
+        // policy helper independently accepts a 250 ms elapsed-time case.
+        if lastValue != nil, value < 1, elapsed < 0.35 { return }
         guard DownloadProgressGate.shouldPublish(previous: lastValue, next: value, elapsed: elapsed) else { return }
         lastValue = value
         lastPublishedAt = Date()

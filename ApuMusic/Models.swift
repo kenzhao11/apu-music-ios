@@ -342,6 +342,7 @@ struct Track: Codable, Identifiable, Hashable {
     /// Rows shown for previews and debugging. Playback must only use
     /// `playbackSelectionID`; these are never playback fallbacks.
     var metadataSources: [PlaybackCandidate] {
+        guard canPlay else { return [] }
         var candidates = alternateCandidates ?? []
         let primary = PlaybackCandidate(platform: platform, selectedID: playbackSelectionID, sourceID: sourceId)
         if !platform.isEmpty, !candidates.contains(primary) { candidates.insert(primary, at: 0) }

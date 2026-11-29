@@ -139,6 +139,8 @@ struct ImportMatchResponse: Decodable {
 
 struct ImportOutcome {
     var playlist: LocalPlaylist
+    var platform: String?
+    var resolvedCount: Int
     var matched: Int
     var total: Int
     var skipped: Int
@@ -194,6 +196,8 @@ enum PlaylistImporter {
         let playlist = LocalPlaylist(name: name.isEmpty ? "导入的歌单" : name, tracks: built.tracks)
         return ImportOutcome(
             playlist: playlist,
+            platform: collection.platform,
+            resolvedCount: expected.count,
             matched: built.matched,
             total: max(expected.count, built.matched + built.skipped),
             skipped: built.skipped,
@@ -330,6 +334,10 @@ struct PlaylistImportSheet: View {
     private func importLink() async {
         let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
+        guard !Build11Policy.isQishuiLink(text) else {
+            message = "汽水音乐歌单导入暂未开放。"
+            return
+        }
         busy = true
         message = ""
         summary = ""
@@ -339,7 +347,15 @@ struct PlaylistImportSheet: View {
             onImported(outcome.playlist)
             var lines = ["已导入「\(outcome.playlist.name)」\(outcome.playlist.tracks.count) 首，匹配 \(outcome.matched)/\(outcome.total) 首。"]
             if outcome.skipped > 0 { lines.append("\(outcome.skipped) 首暂时匹配不到可用音源，已跳过。") }
-            if outcome.truncated { lines.append("公开页面只列出部分歌曲，剩下的没导入。") }
+            if outcome.truncated {
+                if Build11Policy.isQishuiPlatform(outcome.platform) {
+                    lines.append("汽水音乐歌单导入暂未开放。")
+                } else if outcome.platform == "spotify" {
+                    lines.append("Spotify 公开歌单仅解析前 50 首范围，未匹配项已跳过；本次成功导入 \(outcome.playlist.tracks.count) 首。")
+                } else {
+                    lines.append("公开页面只列出部分歌曲，剩下的没导入。")
+                }
+            }
             summary = lines.joined(separator: "\n")
         } catch {
             message = (error as? LocalizedError)?.errorDescription ?? "导入失败，请稍后重试"

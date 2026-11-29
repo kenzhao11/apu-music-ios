@@ -11,6 +11,9 @@ TRACKS = [
     {"id": "2138", "platform": "tencent", "song": "Hello", "singer": "Adele",
      "album": "Hello", "duration": 295, "cover": "", "source_id": "002Il7Ya1tZ6UZ",
      "playable": True},
+    {"id": "artist-hello", "platform": "netease", "song": "Hello", "singer": "Adele",
+     "album": "Test Album", "duration": 240, "cover": "", "source_id": "artist-hello",
+     "playable": True},
     {"id": "35847388", "platform": "netease", "song": "Hello", "singer": "Adele",
      "album": "Hello", "duration": 295, "cover": "", "source_id": "35847388",
      "playable": True},
@@ -107,7 +110,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"mode": "multi"})
         if route == "/api/v1/search":
             term = parse_qs(url.query).get("q", [""])[0].lower()
+            if term in {"adele", "adele ", "adele test"}:
+                return self.send_json([track for track in TRACKS if track["id"] == "artist-hello"])
             return self.send_json([track for track in TRACKS if term in track["song"].lower()])
+        if route == "/api/v1/artists/search":
+            term = parse_qs(url.query).get("q", [""])[0].lower()
+            artists = [{"platform": "netease", "id": "artist-1", "name": "Adele", "cover": ""}]
+            if term in {"adele", "adele ", "adele test"}:
+                return self.send_json({"artists": [artists[0]]})
+            return self.send_json({"artists": [artist for artist in artists if term in artist["name"].lower()]})
+        if route.startswith("/api/v1/artists/"):
+            return self.send_json({"platform": "netease", "id": "artist-1", "name": "Adele", "cover": "", "tracks": TRACKS[:2]})
         if route.startswith("/api/v1/recommendations/home"):
             return self.send_json({"tracks": TRACKS, "mood": "精选", "playlists": []})
         if route == "/api/v1/local/imported-playlists":
