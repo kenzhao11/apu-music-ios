@@ -77,6 +77,19 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(app.sliders.firstMatch.exists)
     }
 
+    func testBuild12TappingVisibleLyricCardActuallyOpensFullscreen() {
+        app.buttons.matching(identifier: "歌曲-Hello").firstMatch.tap()
+        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
+        let lyrics = app.buttons["展开歌词"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
+        XCTAssertTrue(lyrics.isHittable, "歌词卡存在但不是可点击的命中目标")
+
+        lyrics.tap()
+
+        XCTAssertTrue(app.buttons["关闭歌词"].waitForExistence(timeout: 4), "点击可见歌词卡后应显示全屏歌词的关闭按钮")
+        XCTAssertTrue(app.otherElements["全屏歌词"].exists || app.staticTexts["全屏歌词"].exists)
+    }
+
     func testLibraryImportedPlaylistDetails() {
         app.launchArguments += ["--uitesting-playlist"]
         app.terminate()

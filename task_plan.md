@@ -1,5 +1,24 @@
 # 阿噗音乐 iOS — 阶段计划
 
+## 当前：build12 实施（Ken 2026-11-29 23:51 已确认对照表）
+- 当前执行线程按 Ken 指定保留，不另开开发线程。分支：iOS `fix/build12-lyrics-top10`（基线 a244052），后端 `fix/build12-artist-top10`（基线 c9dc193）。保留既有脏文件，不改 Android。
+- 新授权：编码、本机 Node 先红后绿、使用既有 Actions **仅打包**；仍禁模拟器/云测试、后端部署、远端 D1 写入。测试及包编译不冒充真机通过。
+- 歌词入口：已新增 XCUITest，但未运行，不得称复现。不得凭透明卡片/手势/geometry猜改入口；无运行证据前保留该门。数字 source_id 碰撞是独立接口问题，需显式 external/library 标识且兼容旧调用，不能当作入口根因。
+- 艺人设计增补：优先平台热门候选按原热序过滤原版/精确艺人身份/去重，少于10才读另一平台同艺人热门并同样过滤、跨平台去重补足；两平台不足才显示真实N。不得歌曲搜索凑数；平台分数不可跨平台混排。5位抽查：周杰伦/Taylor Swift/陈奕迅/邓紫棋/林俊杰。
+- 当前实现范围：后端艺人榜单仅查两个平台专用热门列表，主榜过滤/去重后不足10再查同名另一平台热门榜；严格精确艺人、原版元数据和歌曲标题去重，无搜索歌曲填充；次平台失败保留主榜并标记 incomplete。iOS 页面直接展示最多10首，真实不足10时提示数量，详情异常不回退通用歌曲搜索。
+- 歌词点按：只新增 XCUITest 入口复现用例；没有运行环境，尚未复现，根因未确认，未改歌词交互/手势。
+- 证据：后端测试先红日志`C:/Users/kenzh/hark_tasks/mhub-cloud/implementation-evidence/build12/hot-resilience-red.log`；定向11/11、全量120/120日志位于`.../implementation-evidence/build12/node-targeted.log`、`node-full.log`。5位歌手实际热门榜原始排名/过滤结果在`.../five-artists-hot-audit.md`及JSON。未连接生产/未写D1。
+- 当前尚未完成：固定审核、Actions仅打包、IPA和真机验收；无提交/合并/部署。打包前须核实选中的Actions workflow确为package-only。
+
+## 历史：歌词与艺人热门10首阶段0（Ken 2026-11-29 22:27）
+- 唯一交付：本线程`ios-lyrics-top10-phase0/COMPARISON.md`逐项Spotify指定规格/当前源码/最小改法对照，固定审核开发二仅文档审查，通过后交Lead呈Ken；Ken明确确认本轮表前不改产品或测试代码。旧build11交付不重做，旧15:16许可不覆盖此确认门。
+- 基线：iOS main `a24405277f8bcbbe2214fb234599d4a7e6f4090a`，已有task_plan/REGRESSIONS文档差异及未跟踪材料保留；后端fix/build10-artists-preview `c9dc193f525504eedfc63b2249db1829da04499d`，已有_work及测试/证据未跟踪文件保留。
+- 只读发现：歌词入口源码存在但真机失败未复现根因；500ms进度、三行窗口非滚动、居中小号歌词/同色非活动行、缺点句seek、前奏默认索引0、全屏下滑与内滚动手势竞争；艺人详情失败回落search、前5/10截取、无版本身份过滤/排序来源证据、无专辑及长按下载。不得把源码候选原因当真机根因已证。
+- 最小设计待确认：单一≤250ms进度和规范化时间轴，前奏无当前行、暂停seek/切歌一致；卡片可滚动+单击/展开，同一行状态源，全屏左对齐大粗体、当前句中间偏上、过去/未来分色、停手3秒恢复、点句seek并播放；划动滚词与下滑退出隔离，不添加控制。艺人专用热门候选保留平台顺序、身份/版本保守过滤去重取10，不搜索补数，证据不足/少于10明确提示；外部源ID与D1 ID分离。
+- 后续测试计划（确认前不执行/不写测试）：真实Worker default.fetch路由+拒绝任何DB/缓存写/非白名单网络的隔离Node，固定热门夹具先红后绿；包含真实映射/排序/过滤/少于10及播放/封面间接写入风险。Swift UI验收仅Ken真机；不把Node冒充Swift测试。五艺人原始排名/ID/版本证据抽查在后续实施阶段，不伪造本轮结果。
+- 验证命令列入对照表：Node定向/全量均须完全隔离后才执行；本轮仅git diff --check、HEAD/工作树/源码哈希不变核查。Windows无swift/xcodebuild，唯一现成IPA方式是GitHub Actions；与本次禁CI冲突，提交Ken最小裁决前不启动任何打包。无生产部署/合并新增许可，不写D1、不操作手机、不改Android。
+- 当前阶段：阶段0文档已通过固定审核开发二复审 cf785046-1851-457e-a870-e0f9ac412e34，实际入口 #iOS歌词热门10首阶段0文档复审（附完整材料），线程2d2f6045-0b57-46f8-90da-9e1bfd9e8b1f。初审db038cd4仅材料不可见、未审内容；旧d4539283已closed未重开，不重审build11。本轮独立重核原ZIP CRC、22份manifest哈希、11份源码基线均通过exit0，两仓HEAD未变；这仅是材料完整性，不是产品测试。现交Lead呈Ken明确确认并停止在确认门前；未写产品/测试、未执行测试/CI/模拟器/打包/部署/生产请求/D1或设备操作。文档通过不等于Ken批准实现。
+
 ## build11 三项返工（Ken 2026-11-29 15:16 最新裁决）
 - 唯一交付：按Ken明示规格完成搜索、艺人、歌词，固定审核开发二同线程审代码是否符合规格/有无额外交互；不再以Spotify证据阻塞。仅编译打包0.1.0/build11，Ken真机验收，Swift XCTest仍豁免运行，禁止云模拟器。
 - 基线 main ffbb921；独立分支 fix/build11-search-artist-lyrics。保留既有untracked文件；后端c9dc193及生产9b73761f不改不部署，不操作手机。
@@ -13,6 +32,13 @@
 - 最小设计：新增纯函数itemsForMatching统一在match前拒绝汽水平台、Spotify仅取50/其他仍60；所有buildPlaylist调用都经过该函数，UI删除导入后汽水提示分支。链接预检按URL host/path识别，抖音仅share/playlist与share/album，不挡share/video、不匹配外站query字符串；保留显式qishui/playlist命名路径的既有回归。
 - 顺序：先补XCTest边界（不运行、不云测），静态契约红灯证据（仅源码检查，非Swift测试）→实现→静态绿灯→原审核线程0ee226ec复审→通过后合并main与仅打包→核验IPA身份/大小/哈希并交付。无后端/D1/Android/手机变更。
 - 2026-11-29 18:02复审返回：固定审核开发二 e882dbd7-0858-4586-b537-89c795f08737 对测试b86e73e/修复61bb758确认三项阻断消除，通过逐行源码复审；未编译/未执行XCTest。开发本轮独立核对代码与远端同为61bb758，main仍ffbb921。下一步只允许合并main并手动ios-package-only，禁止触发或重跑ios-unsigned模拟器工作流；IPA编译和Ken真机验收仍分别待完成。
+
+## build11 安装包交付核验（2026-11-29 18:09北京时间）
+- main及fix/build11-search-artist-lyrics远端均为`a24405277f8bcbbe2214fb234599d4a7e6f4090a`。仅打包run`46250563998`实际completed/success，18:07:00北京时间结束；Release iphoneos编译及IPA上传成功。未重跑任何CI，未执行XCTest/模拟器。
+- artifact`15306176436`，归档3,016,631字节；SHA256 `52cd0b493bd145c8f0c7ab900bbf80faa72b23cc7b3b77aaee105bfc86ed66d1`与GitHub digest相同，外层ZIP与IPA CRC均通过。
+- IPA：`fr.kdns.kenmusic.apu` / `0.1.0` / `11`，3,023,727字节，SHA256 `c30969fd8ae838878524f12f4430dff445c05bcf96554e79331d54501c915069`。已实际复制到`C:/Users/kenzh/Desktop/ApuMusic-0.1.0-build11-unsigned.ipa`，目标大小/哈希/包内身份一致；未签名，安装前需签名。
+- 本线程交付与证据：`C:/Users/kenzh/.openmausbot/task-workspaces/abd6e1bd-2804-4a07-85c7-a442c6580055/16c14d85-c76f-43e0-a436-5d6dc83d4773/build11-package/`。验证日志exit0。静态源码契约旧0/5→新5/5不代表Swift运行结果。
+- 后续统计安全核对：后端c9dc193未改；search→ensureRows包含INSERT、cover修复包含UPDATE；POST playbacks→resolveWithFallback可经ensureRow写D1。未调用这些路由，不冒充只读统计。1022首修后完整播放/下载率仍未测，真机UI/音频由Ken验收。当前仅完成build11源码复审、编译打包与桌面交付，不宣称整体验收通过。
 
 # 历史：阿噗音乐 iOS build 9 — 阶段计划（2026-11-28）
 

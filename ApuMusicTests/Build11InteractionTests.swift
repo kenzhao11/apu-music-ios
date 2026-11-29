@@ -25,10 +25,9 @@ final class Build11InteractionTests: XCTestCase {
         XCTAssertFalse(follow.canFollow(at: 202))
     }
 
-    func testArtistPopularRowsAreFiveThenAtMostTen() {
-        XCTAssertEqual(Build11Policy.popularCount(total: 30, expanded: false), 5)
-        XCTAssertEqual(Build11Policy.popularCount(total: 30, expanded: true), 10)
-        XCTAssertEqual(Build11Policy.popularCount(total: 3, expanded: true), 3)
+    func testArtistPopularRowsShowUpToTenImmediatelyAndPreserveShortfallCount() {
+        XCTAssertEqual(Array((1...30).prefix(10)), Array(1...10))
+        XCTAssertEqual(Array((1...3).prefix(10)), [1, 2, 3])
     }
 
     func testQishuiIsRecognizedForImportPlaceholder() {

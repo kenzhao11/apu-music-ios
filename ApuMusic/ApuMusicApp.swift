@@ -471,7 +471,6 @@ struct ArtistScreen: View {
     @State private var tracks: [Track] = []
     @State private var isLoading = true
     @State private var message = ""
-    @State private var expanded = false
     @State private var headerY: CGFloat = 0
     init(name: String, platform: String = "", id: String = "", openPlayer: @escaping () -> Void, initialCover: String? = nil) {
         self.name = name
@@ -518,7 +517,7 @@ struct ArtistScreen: View {
                         Text(message.isEmpty ? "没有找到这位艺人的歌曲" : message)
                             .foregroundStyle(.secondary).padding(.vertical, 16)
                     } else {
-                        ForEach(Array(topTracks.prefix(Build11Policy.popularCount(total: topTracks.count, expanded: expanded)).enumerated()), id: \.element.id) { index, track in
+                        ForEach(Array(topTracks.enumerated()), id: \.element.id) { index, track in
                             Button {
                                 guard track.canPlay else { player.markUnavailable(track); return }
                                 player.setQueue(topTracks, start: track); openPlayer()
@@ -531,9 +530,9 @@ struct ArtistScreen: View {
                                 }.frame(height: 60).contentShape(Rectangle())
                             }.buttonStyle(.plain).opacity(track.canPlay ? 1 : 0.45)
                         }
-                        if !expanded && topTracks.count > 5 {
-                            Button("查看更多") { expanded = true }
-                                .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).padding(.vertical, 12)
+                        if topTracks.count < 10 {
+                            Text("仅找到 \(topTracks.count) 首符合条件的原版热门歌曲")
+                                .font(.system(size: 12)).foregroundStyle(.secondary).padding(.vertical, 8)
                         }
                     }
                 }.padding(16)
@@ -548,33 +547,25 @@ struct ArtistScreen: View {
         .task { await load() }
     }
 
-    /// The artist's own list comes from the catalog. When the row has no
-    /// platform id (built from song credits) the page falls back to the same
-    /// search call the search page uses.
+    /// Artist pages use only the two platforms' dedicated hot lists; never
+    /// substitute songs from a general keyword search.
     private func load() async {
         isLoading = true
         defer { isLoading = false }
-        if !platform.isEmpty && !id.isEmpty {
-            do {
-                let detail = try await MusicAPI.artistDetail(platform: platform, id: id)
-                displayName = detail.name.isEmpty ? name : detail.name
-                portrait = detail.cover
-                tracks = detail.tracks
-                message = tracks.isEmpty ? "没有找到这位音乐人的歌曲" : ""
-                return
-            } catch {
-                // Fall through to the name search rather than showing an error.
-            }
+        guard !platform.isEmpty, !id.isEmpty else {
+            tracks = []
+            message = "无法确认艺人来源，暂不能加载热门歌曲"
+            return
         }
         do {
-            let merged = TrackDeduplicator.merge(try await MusicAPI.searchTracks(name))
-            let mine = SearchGrouping.tracks(forArtist: name, in: merged)
-            displayName = name
-            tracks = mine
-            message = mine.isEmpty ? "没有找到这位音乐人的歌曲" : ""
+            let detail = try await MusicAPI.artistDetail(platform: platform, id: id)
+            displayName = detail.name.isEmpty ? name : detail.name
+            portrait = detail.cover
+            tracks = Array(detail.tracks.prefix(10))
+            message = tracks.isEmpty ? "没有找到符合条件的原版热门歌曲" : ""
         } catch {
             tracks = []
-            message = "音乐人页面暂时无法加载"
+            message = "艺人热门歌曲暂时无法加载"
         }
     }
 }
