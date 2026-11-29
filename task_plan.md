@@ -8,7 +8,10 @@
 - 歌词设计：始终展开的同步卡片与全屏在同一ZStack用matchedGeometryEffect从卡片放大；无词禁点，无折叠/放大键。封面取样色共享两态；当前行白粗居中，前后暗；手动滚动在停手3秒后恢复，恢复任务取消安全。全屏下箭头/曲名歌手、进度/播放暂停；无上下曲；下滑退出不劫持正常向上歌词滚动。
 - 导入必要增量：Spotify截断明确提示“已导入前 50 首”（实际不足50时如实显示数量/匹配跳过）；汽水不列入口（现有是通用链接输入，无平台列表）。不改后端。
 - 顺序：先写回归XCTest（不运行）→最小实施→diff/静态约束→固定审核同线程→修复复审→合并main/仅打包→IPA核版本大小哈希/桌面交付。之后另做只读真实统计，先确认搜索/播放调用链确实不写D1；现有生产接口有写入，不冒充只读或用mock当匹配率。
-- 状态（2026-11-29 15:16后）：已在`fix/build11-search-artist-lyrics`创建分支。先提交UI回归`3379ae6`并push；模拟器CI run `46240401811` 当前上次查询仍in_progress，且该提交只含UI测试，未改产品实现。随后开始本地修改，但实现尚未提交、未通过编译、未送固定审核、未打包；本机无swift/xcodebuild。已改ApuMusicApp/Player/PlaylistImport、Build11Policy、测试、工作流build号及mock stub；仍需逐项静态复核和CI结果，特别歌词matched geometry overlay、搜索导航/取消及mock覆盖。不要把dirty working tree或测试提交当交付。
+- 状态（2026-11-29 返修）：Ken已明确解除本线程暂停。测试3379ae6的旧模拟器run46240401811实际completed/failure；本轮禁止重跑云测，Swift XCTest运行仍豁免。本机无swift/xcodebuild。实现d79bad2已推送，固定审核开发二f43dbe29不通过，尚未打包。
+- 本轮三个阻断已对照源码确认：match固定60与Spotify前50不符；汽水结果在落本地歌单后才提示；douyin.com/share匹配误伤视频分享。
+- 最小设计：新增纯函数itemsForMatching统一在match前拒绝汽水平台、Spotify仅取50/其他仍60；所有buildPlaylist调用都经过该函数，UI删除导入后汽水提示分支。链接预检按URL host/path识别，抖音仅share/playlist与share/album，不挡share/video、不匹配外站query字符串；保留显式qishui/playlist命名路径的既有回归。
+- 顺序：先补XCTest边界（不运行、不云测），静态契约红灯证据（仅源码检查，非Swift测试）→实现→静态绿灯→原审核线程0ee226ec复审→通过后合并main与仅打包→核验IPA身份/大小/哈希并交付。无后端/D1/Android/手机变更。
 
 # 历史：阿噗音乐 iOS build 9 — 阶段计划（2026-11-28）
 

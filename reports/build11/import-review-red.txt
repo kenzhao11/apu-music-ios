@@ -1,0 +1,7 @@
+FAIL Spotify collection uses a platform-specific 50-item cap
+FAIL Qishui collection is rejected by the shared pre-match helper
+FAIL buildPlaylist validates collection before any match request
+FAIL UI no longer attempts Qishui rejection after onImported
+FAIL URL precheck parses host and narrows Douyin to music collection paths
+SOURCE_CHECKS=0/5 (not runtime tests)
+EXIT_CODE=1
