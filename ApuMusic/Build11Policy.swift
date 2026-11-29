@@ -37,7 +37,16 @@ enum Build11Policy {
                        blue: CGFloat(rgba[2]) / 255 * scale, alpha: 1)
     }
     static func isQishuiLink(_ value: String) -> Bool {
-        value.range(of: #"qishui|douyin\.com/share"#, options: [.caseInsensitive, .regularExpression]) != nil
+        guard let url = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = url.host?.lowercased() else { return false }
+        let path = url.path.lowercased().split(separator: "/").map(String.init)
+        if host == "qishui.douyin.com" || host == "qishui.com" || host.hasSuffix(".qishui.com") { return true }
+        // A literal named music-collection path remains recognizable without
+        // matching arbitrary query strings or occurrences inside other words.
+        if path.count >= 2, path[0] == "qishui", ["playlist", "album"].contains(path[1]) { return true }
+        guard host == "douyin.com" || host == "www.douyin.com" else { return false }
+        return path.count >= 2 && path[0] == "share" && (path[1] == "playlist" || path[1] == "album")
     }
     static func isQishuiPlatform(_ platform: String?) -> Bool {
         guard let platform else { return false }

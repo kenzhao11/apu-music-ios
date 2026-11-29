@@ -70,6 +70,19 @@ struct ImportedCollection: Decodable {
         case platform, id, title, cover, items, truncated, note
         case sourceUrl = "source_url"
     }
+
+    init(platform: String? = nil, id: String? = nil, title: String? = nil,
+         cover: String? = nil, sourceUrl: String? = nil, items: [ImportedItem],
+         truncated: Bool? = nil, note: String? = nil) {
+        self.platform = platform
+        self.id = id
+        self.title = title
+        self.cover = cover
+        self.sourceUrl = sourceUrl
+        self.items = items
+        self.truncated = truncated
+        self.note = note
+    }
 }
 
 struct ImportedCandidate: Decodable {
@@ -148,9 +161,18 @@ struct ImportOutcome {
 }
 
 enum PlaylistImporter {
-    /// The backend caps one match call at 60 songs; ask for the same number so
-    /// the summary can say plainly what was left out.
+    /// Other platforms retain the backend's 60-song cap; Spotify is limited
+    /// to the first 50 resolved items by the build11 product specification.
     static let matchLimit = 60
+
+    static func itemsForMatching(collection: ImportedCollection) throws -> [ImportedItem] {
+        guard !Build11Policy.isQishuiPlatform(collection.platform) else {
+            throw PlaylistImportError.message("汽水音乐歌单导入暂未开放。")
+        }
+        let platform = collection.platform?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let limit = platform == "spotify" ? 50 : matchLimit
+        return Array(collection.items.prefix(limit))
+    }
 
     static func resolve(link: String) async throws -> ImportedCollection {
         var components = URLComponents(url: try MusicAPI.endpoint("collections/resolve"), resolvingAgainstBaseURL: false)!
@@ -183,10 +205,10 @@ enum PlaylistImporter {
     }
 
     static func buildPlaylist(collection: ImportedCollection) async throws -> ImportOutcome {
-        guard !collection.items.isEmpty else {
+        let expected = try itemsForMatching(collection: collection)
+        guard !expected.isEmpty else {
             throw PlaylistImportError.message("这个歌单是空的，没有可导入的歌曲")
         }
-        let expected = Array(collection.items.prefix(matchLimit))
         let response = try await match(items: expected)
         let built = tracks(from: response.items, fallbackCover: collection.cover)
         guard !built.tracks.isEmpty else {
@@ -348,9 +370,7 @@ struct PlaylistImportSheet: View {
             var lines = ["已导入「\(outcome.playlist.name)」\(outcome.playlist.tracks.count) 首，匹配 \(outcome.matched)/\(outcome.total) 首。"]
             if outcome.skipped > 0 { lines.append("\(outcome.skipped) 首暂时匹配不到可用音源，已跳过。") }
             if outcome.truncated {
-                if Build11Policy.isQishuiPlatform(outcome.platform) {
-                    lines.append("汽水音乐歌单导入暂未开放。")
-                } else if outcome.platform == "spotify" {
+                if outcome.platform?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "spotify" {
                     lines.append("Spotify 公开歌单仅解析前 50 首范围，未匹配项已跳过；本次成功导入 \(outcome.playlist.tracks.count) 首。")
                 } else {
                     lines.append("公开页面只列出部分歌曲，剩下的没导入。")
