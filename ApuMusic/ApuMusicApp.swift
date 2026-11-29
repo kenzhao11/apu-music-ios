@@ -826,6 +826,7 @@ private extension View {
 }
 
 struct NowPlayingScreen: View {
+    @Namespace private var lyricsTransition
     private let logger = Logger(subsystem: "ApuMusic", category: "lyrics")
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadManager

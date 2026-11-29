@@ -21,7 +21,7 @@ targets:
         # the template's $(MARKETING_VERSION)/$(CURRENT_PROJECT_VERSION) alone
         # shipped as 1.0/1, so write the real build into the generated plist.
         CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "11"
+        CFBundleVersion: "12"
         LSRequiresIPhoneOS: true
         UIBackgroundModes:
           - audio

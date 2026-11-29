@@ -1,0 +1,11 @@
+SOURCE CONTRACT ONLY - no Swift/XCTest execution
+revision: 75754b9
+FAIL: namespace declared alongside logger
+PASS: both transition references retained
+FAIL: generated bundle version is 12
+PASS: project and target versions are 12
+PASS: lyric card not disabled on missing lyrics
+PASS: one lyric tap log retained
+PASS: manual device-build-only workflow
+PASS: build12 artifact identity
+6/8 checks passed
