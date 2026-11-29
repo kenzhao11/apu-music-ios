@@ -138,5 +138,10 @@
 - 艺人：后端 `GET /api/v1/artists/search`（网易艺人搜索）与 `GET /api/v1/artists/{platform}/{id}`（上游 top_songs）；iOS 音乐人标签改用该接口，艺人页优先用真实榜单，取不到再退回按名字搜索。
 - 试听片段：后端 `verifyAudio` 支持 `expectedDuration`，规则＝已知 30 秒字节集或低于 48kbps 下限（双时长已知才判）；命中不缓存、走已有换源（joox 已排最后）；全部只有片段时返回 `error_code=unplayable`。媒体域 text/html/不完整仍由既有 magic+MIME 校验拒绝。iOS 侧已按 85% 判定并跳过、不落盘。
 - 下载：按曲目 `TrackDownload` 观察（只有那一行重绘）；每 1% 或 350ms 发布一次；并发 3；启动时清理被证明是片段/损坏的下载并写 `Documents/download-repair.log`，随后自动重下；`…` 菜单新增“重新下载”（成功后才替换旧文件，不删正常文件）。
-- 导入：后端 resolve+match 已实现并测试；iOS 导入界面未完成（本轮未交付），平台能力见 README/报告。
+- 导入：后端 resolve+match 已实现并测试；iOS 导入界面本轮补完（见下）。平台能力见 README/报告。
 - 版本号仍为 9，未构建、未部署、未跑 CI。
+
+## build10 第三轮（2026-11-29）iOS 导入界面补完
+- 新增 `ApuMusic/PlaylistImport.swift`：`ImportedCollection`/`ImportedItem`/`ImportedCandidate`/`MatchedImportItem` 解码（id 兼容字符串与数字）、`PlaylistImporter.resolve`（GET `collections/resolve`，30s 超时，400 时把后端 detail 原样提示）、`PlaylistImporter.match`（POST `collections/match`，最多 60 首）、纯函数 `tracks(from:fallbackCover:)`（只取 `status=matched` 的第一候选、按 platform+id 去重、跳过无候选行）。
+- 音乐库 `+` 改为菜单：「新建歌单」保持原 alert，「导入歌单」打开 `PlaylistImportSheet`（粘贴链接 → 导入 → 显示“已导入 N 首，匹配 M/T 首 / K 首跳过 / 截断说明”，界面不显示任何来源平台）。
+- 新增 2 个 XCTest：`testImportResolveDecodesCollectionAndItsRows`、`testImportMatchUsesOnlyTheFirstCandidateAndSkipsMissingRows`。仍未编译、未跑 XCTest（本机无 Swift），由审核逐行走查后打包。

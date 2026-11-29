@@ -573,6 +573,7 @@ struct LibraryScreen: View {
     @State private var localPlaylists = LibraryStore.playlists
     @State private var creatingPlaylist = false
     @State private var playlistName = ""
+    @State private var importingPlaylist = false
 
     var body: some View {
         NavigationStack {
@@ -616,7 +617,21 @@ struct LibraryScreen: View {
             .scrollContentBackground(.hidden)
             .background(Color.black)
             .navigationTitle("我的收藏")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { creatingPlaylist = true } label: { Image(systemName: "plus") } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { creatingPlaylist = true } label: { Label("新建歌单", systemImage: "plus") }
+                        Button { importingPlaylist = true } label: { Label("导入歌单", systemImage: "square.and.arrow.down") }
+                    } label: { Image(systemName: "plus") }
+                    .accessibilityIdentifier("歌单菜单")
+                }
+            }
+            .sheet(isPresented: $importingPlaylist) {
+                PlaylistImportSheet { playlist in
+                    localPlaylists.append(playlist)
+                    LibraryStore.playlists = localPlaylists
+                }
+            }
             .task { await load() }
             .alert("新建歌单", isPresented: $creatingPlaylist) {
                 TextField("歌单名称", text: $playlistName)

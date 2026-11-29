@@ -1,0 +1,349 @@
+import Foundation
+import SwiftUI
+
+/* ------------------------------------------------------------------ */
+/* Playlist import: the app sends the public link to the backend, the  */
+/* backend resolves the collection and matches every song onto a       */
+/* playable source. Nothing is written server-side; the result becomes  */
+/* a local playlist. The platform is never shown to the user.          */
+/* ------------------------------------------------------------------ */
+
+enum PlaylistImportError: LocalizedError {
+    case message(String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .message(text): return text
+        }
+    }
+}
+
+struct ImportedItem: Codable {
+    var platform: String
+    var id: String
+    var song: String
+    var singer: String
+    var album: String?
+    var duration: Double?
+    var cover: String?
+
+    enum CodingKeys: String, CodingKey { case platform, id, song, singer, album, duration, cover }
+
+    init(platform: String, id: String, song: String, singer: String,
+         album: String? = nil, duration: Double? = nil, cover: String? = nil) {
+        self.platform = platform
+        self.id = id
+        self.song = song
+        self.singer = singer
+        self.album = album
+        self.duration = duration
+        self.cover = cover
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if let text = try? values.decode(String.self, forKey: .id) {
+            id = text
+        } else {
+            id = String(try values.decode(Int64.self, forKey: .id))
+        }
+        platform = try values.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        song = try values.decodeIfPresent(String.self, forKey: .song) ?? ""
+        singer = try values.decodeIfPresent(String.self, forKey: .singer) ?? ""
+        album = try values.decodeIfPresent(String.self, forKey: .album)
+        duration = try values.decodeIfPresent(Double.self, forKey: .duration)
+        cover = try values.decodeIfPresent(String.self, forKey: .cover)
+    }
+}
+
+struct ImportedCollection: Decodable {
+    var platform: String?
+    var id: String?
+    var title: String?
+    var cover: String?
+    var sourceUrl: String?
+    var items: [ImportedItem]
+    var truncated: Bool?
+    var note: String?
+
+    enum CodingKeys: String, CodingKey {
+        case platform, id, title, cover, items, truncated, note
+        case sourceUrl = "source_url"
+    }
+}
+
+struct ImportedCandidate: Decodable {
+    var platform: String
+    var id: String
+    var song: String
+    var singer: String
+    var album: String?
+    var duration: Double?
+    var cover: String?
+
+    enum CodingKeys: String, CodingKey { case platform, id, song, singer, album, duration, cover }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if let text = try? values.decode(String.self, forKey: .id) {
+            id = text
+        } else {
+            id = String(try values.decode(Int64.self, forKey: .id))
+        }
+        platform = try values.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        song = try values.decodeIfPresent(String.self, forKey: .song) ?? ""
+        singer = try values.decodeIfPresent(String.self, forKey: .singer) ?? ""
+        album = try values.decodeIfPresent(String.self, forKey: .album)
+        duration = try values.decodeIfPresent(Double.self, forKey: .duration)
+        cover = try values.decodeIfPresent(String.self, forKey: .cover)
+    }
+}
+
+struct MatchedImportItem: Decodable {
+    var platform: String?
+    var id: String?
+    var song: String
+    var singer: String
+    var album: String?
+    var duration: Double?
+    var cover: String?
+    var status: String?
+    var candidates: [ImportedCandidate]?
+
+    enum CodingKeys: String, CodingKey { case platform, id, song, singer, album, duration, cover, status, candidates }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        platform = try values.decodeIfPresent(String.self, forKey: .platform)
+        id = (try? values.decodeIfPresent(String.self, forKey: .id))
+            ?? (try? values.decode(Int64.self, forKey: .id)).map(String.init)
+        song = try values.decodeIfPresent(String.self, forKey: .song) ?? ""
+        singer = try values.decodeIfPresent(String.self, forKey: .singer) ?? ""
+        album = try values.decodeIfPresent(String.self, forKey: .album)
+        duration = try values.decodeIfPresent(Double.self, forKey: .duration)
+        cover = try values.decodeIfPresent(String.self, forKey: .cover)
+        status = try values.decodeIfPresent(String.self, forKey: .status)
+        candidates = try values.decodeIfPresent([ImportedCandidate].self, forKey: .candidates)
+    }
+}
+
+struct ImportMatchCounts: Decodable {
+    var matched: Int?
+    var total: Int?
+}
+
+struct ImportMatchResponse: Decodable {
+    var items: [MatchedImportItem]
+    var matches: ImportMatchCounts?
+}
+
+struct ImportOutcome {
+    var playlist: LocalPlaylist
+    var matched: Int
+    var total: Int
+    var skipped: Int
+    var truncated: Bool
+}
+
+enum PlaylistImporter {
+    /// The backend caps one match call at 60 songs; ask for the same number so
+    /// the summary can say plainly what was left out.
+    static let matchLimit = 60
+
+    static func resolve(link: String) async throws -> ImportedCollection {
+        var components = URLComponents(url: try MusicAPI.endpoint("collections/resolve"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "url", value: link)]
+        guard let url = components.url else { throw PlaylistImportError.message("链接无法识别，请重新复制") }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpShouldHandleCookies = true
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try validate(response: response, data: data)
+        do {
+            return try JSONDecoder().decode(ImportedCollection.self, from: data)
+        } catch {
+            throw PlaylistImportError.message("歌单内容无法读取，请换一个公开歌单链接")
+        }
+    }
+
+    static func match(items: [ImportedItem]) async throws -> ImportMatchResponse {
+        var request = URLRequest(url: try MusicAPI.endpoint("collections/match"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpShouldHandleCookies = true
+        request.httpBody = try JSONEncoder().encode(MatchRequest(items: items))
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try validate(response: response, data: data)
+        do {
+            return try JSONDecoder().decode(ImportMatchResponse.self, from: data)
+        } catch {
+            throw PlaylistImportError.message("歌曲匹配结果无法读取，请重试")
+        }
+    }
+
+    static func buildPlaylist(collection: ImportedCollection) async throws -> ImportOutcome {
+        guard !collection.items.isEmpty else {
+            throw PlaylistImportError.message("这个歌单是空的，没有可导入的歌曲")
+        }
+        let expected = Array(collection.items.prefix(matchLimit))
+        let response = try await match(items: expected)
+        let built = tracks(from: response.items, fallbackCover: collection.cover)
+        guard !built.tracks.isEmpty else {
+            throw PlaylistImportError.message("这个歌单里的歌曲暂时都匹配不到可播放的音源")
+        }
+        let name = (collection.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let playlist = LocalPlaylist(name: name.isEmpty ? "导入的歌单" : name, tracks: built.tracks)
+        return ImportOutcome(
+            playlist: playlist,
+            matched: built.matched,
+            total: max(expected.count, built.matched + built.skipped),
+            skipped: built.skipped,
+            truncated: (collection.truncated ?? false) || collection.items.count > expected.count
+        )
+    }
+
+    /// Pure mapping, so the import decision is testable without a network.
+    /// Only `status == "matched"` rows with a candidate become tracks; the
+    /// first candidate is the backend's own ranking (joox always last), and
+    /// nothing here retries a second platform at play time.
+    static func tracks(from rows: [MatchedImportItem], fallbackCover: String?)
+        -> (tracks: [Track], matched: Int, skipped: Int) {
+        var tracks: [Track] = []
+        var seen = Set<String>()
+        var matched = 0
+        var skipped = 0
+        for row in rows {
+            guard row.status == "matched",
+                  let candidate = row.candidates?.first,
+                  !candidate.id.isEmpty,
+                  !candidate.platform.isEmpty else {
+                skipped += 1
+                continue
+            }
+            let key = "\(candidate.platform):\(candidate.id)"
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            matched += 1
+            let cover = [candidate.cover, row.cover, fallbackCover]
+                .compactMap { $0 }
+                .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            tracks.append(Track(
+                id: candidate.id,
+                platform: candidate.platform,
+                song: row.song.isEmpty ? candidate.song : row.song,
+                singer: row.singer.isEmpty ? candidate.singer : row.singer,
+                album: row.album?.isEmpty == true ? nil : row.album,
+                duration: row.duration ?? candidate.duration,
+                cover: cover,
+                sourceId: candidate.id,
+                selectedId: candidate.id
+            ))
+        }
+        return (tracks, matched, skipped)
+    }
+
+    private struct MatchRequest: Encodable {
+        var items: [ImportedItem]
+    }
+
+    private struct ImportAPIError: Decodable {
+        var detail: String?
+    }
+
+    private static func validate(response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw PlaylistImportError.message("网络连接失败，请检查网络后重试")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let detail = (try? JSONDecoder().decode(ImportAPIError.self, from: data))?.detail
+            if let detail, !detail.isEmpty {
+                throw PlaylistImportError.message(detail)
+            }
+            throw PlaylistImportError.message("歌单导入失败（服务器返回 \(http.statusCode)）")
+        }
+    }
+}
+
+struct PlaylistImportSheet: View {
+    var onImported: (LocalPlaylist) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var link = ""
+    @State private var busy = false
+    @State private var message = ""
+    @State private var summary = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("粘贴公开歌单或专辑链接，导入到「你的歌单」。")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                TextField("https://…", text: $link)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .padding(14)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityIdentifier("歌单导入链接输入框")
+                Button {
+                    Task { await importLink() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if busy { ProgressView().tint(.black) }
+                        Text(busy ? "正在导入…" : "导入")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.black)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Color(red: 0.72, green: 0.92, blue: 0.56))
+                    .clipShape(Capsule())
+                }
+                .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+
+                if !message.isEmpty {
+                    Text(message)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(red: 0.95, green: 0.55, blue: 0.5))
+                }
+                if !summary.isEmpty {
+                    Text(summary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .background(Color.black)
+            .navigationTitle("导入歌单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(summary.isEmpty ? "关闭" : "完成") { dismiss() }
+                }
+            }
+        }
+        .accessibilityIdentifier("歌单导入页面")
+    }
+
+    private func importLink() async {
+        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !busy else { return }
+        busy = true
+        message = ""
+        summary = ""
+        do {
+            let collection = try await PlaylistImporter.resolve(link: text)
+            let outcome = try await PlaylistImporter.buildPlaylist(collection: collection)
+            onImported(outcome.playlist)
+            var lines = ["已导入「\(outcome.playlist.name)」\(outcome.playlist.tracks.count) 首，匹配 \(outcome.matched)/\(outcome.total) 首。"]
+            if outcome.skipped > 0 { lines.append("\(outcome.skipped) 首暂时匹配不到可用音源，已跳过。") }
+            if outcome.truncated { lines.append("公开页面只列出部分歌曲，剩下的没导入。") }
+            summary = lines.joined(separator: "\n")
+        } catch {
+            message = (error as? LocalizedError)?.errorDescription ?? "导入失败，请稍后重试"
+        }
+        busy = false
+    }
+}

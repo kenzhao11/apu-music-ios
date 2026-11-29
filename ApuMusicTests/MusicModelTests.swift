@@ -418,6 +418,41 @@ final class MusicModelTests: XCTestCase {
         XCTAssertTrue(detail.tracks.first?.canPlay == true)
     }
 
+    func testImportResolveDecodesCollectionAndItsRows() throws {
+        let json = Data(#"{"platform":"spotify","id":"abc","title":"我的歌单","cover":"https://i.scdn.co/x.jpg","source_url":"https://open.spotify.com/playlist/abc","items":[{"platform":"spotify","id":"t1","song":"和你在一起","singer":"李志","album":"","duration":216,"cover":""},{"id":2138,"song":"亂舞春秋","singer":"周杰倫","duration":240}],"truncated":true,"note":"公开页面最多列出前 50 首"}"#.utf8)
+
+        let collection = try JSONDecoder().decode(ImportedCollection.self, from: json)
+
+        XCTAssertEqual(collection.title, "我的歌单")
+        XCTAssertEqual(collection.items.count, 2)
+        XCTAssertEqual(collection.items[0].duration, 216)
+        // Numeric ids decode to the same string the playback call posts.
+        XCTAssertEqual(collection.items[1].id, "2138")
+        XCTAssertTrue(collection.truncated == true)
+    }
+
+    func testImportMatchUsesOnlyTheFirstCandidateAndSkipsMissingRows() throws {
+        let json = Data(#"{"items":[{"platform":"spotify","id":"t1","song":"和你在一起","singer":"李志","album":"","duration":216,"status":"matched","candidates":[{"platform":"netease","id":123,"song":"和你在一起","singer":"李志","duration":216,"cover":"https://p1/x.jpg"},{"platform":"joox","id":"j1","song":"和你在一起","singer":"李志","duration":216,"cover":""}]},{"platform":"spotify","id":"t2","song":"亂舞春秋","singer":"周杰倫","duration":240,"status":"missing","candidates":[]},{"platform":"spotify","id":"t1b","song":"和你在一起","singer":"李志","duration":216,"status":"matched","candidates":[{"platform":"netease","id":"123","song":"和你在一起","singer":"李志","duration":216,"cover":""}]}],"matches":{"matched":2,"total":3}}"#.utf8)
+
+        let response = try JSONDecoder().decode(ImportMatchResponse.self, from: json)
+        let built = PlaylistImporter.tracks(from: response.items, fallbackCover: nil)
+
+        // One playable track: the missing row is skipped, the repeated song is
+        // not added twice, and joox (the last source) is never preferred.
+        XCTAssertEqual(built.tracks.count, 1)
+        XCTAssertEqual(built.skipped, 1)
+        let track = try XCTUnwrap(built.tracks.first)
+        XCTAssertEqual(track.platform, "netease")
+        XCTAssertEqual(track.id, "123")
+        XCTAssertEqual(track.selectedId, "123")
+        XCTAssertEqual(track.sourceId, "123")
+        XCTAssertEqual(track.song, "和你在一起")
+        XCTAssertEqual(track.singer, "李志")
+        XCTAssertEqual(track.duration, 216)
+        XCTAssertEqual(track.cover, "https://p1/x.jpg")
+        XCTAssertTrue(track.canPlay)
+    }
+
     private func track(_ id: String) -> Track {
         Track(id: id, platform: "netease", song: id, singer: "Artist", playable: true)
     }
