@@ -51,6 +51,32 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertEqual(playPause.label, "暂停")
     }
 
+    func testBuild11SearchEntryFocusBestArtistAndCancel() {
+        XCTAssertTrue(app.staticTexts["为你精选"].waitForExistence(timeout: 15))
+        app.buttons["搜索音乐"].tap()
+        let field = app.textFields["搜索输入框"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("Adele")
+        XCTAssertTrue(app.buttons["最佳艺人结果"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons.matching(identifier: "歌曲-Hello").firstMatch.waitForExistence(timeout: 12))
+        app.buttons["取消搜索"].tap()
+        XCTAssertTrue(app.staticTexts["为你精选"].waitForExistence(timeout: 5))
+    }
+
+    func testBuild11LyricsControlsOmitTrackNavigation() {
+        app.buttons.matching(identifier: "歌曲-Hello").firstMatch.tap()
+        let lyrics = app.buttons["展开歌词"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
+        lyrics.tap()
+        XCTAssertTrue(app.otherElements["全屏歌词"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["上一首"].exists)
+        XCTAssertFalse(app.buttons["下一首"].exists)
+        XCTAssertTrue(app.buttons["关闭歌词"].exists)
+        XCTAssertTrue(app.sliders.firstMatch.exists)
+    }
+
     func testLibraryImportedPlaylistDetails() {
         app.launchArguments += ["--uitesting-playlist"]
         app.terminate()
