@@ -12,6 +12,7 @@
 - 本轮三个阻断已对照源码确认并修复：新增统一itemsForMatching，Spotify实际match前缀最多50首、其他源仍60；汽水平台解析结果在match/本地歌单创建前抛错；Douyin URL先解析scheme/host/path，仅拦汽水域名及抖音分享playlist/album，不拦video、外站路径或query字符串。测试已补但不运行（XCTest豁免）。静态契约脚本旧源码5/5失败，改后5/5通过，保存reports/build11/import-review-red.txt与import-review-green.txt（仅静态源码检查，不是Swift测试）。
 - 最小设计：新增纯函数itemsForMatching统一在match前拒绝汽水平台、Spotify仅取50/其他仍60；所有buildPlaylist调用都经过该函数，UI删除导入后汽水提示分支。链接预检按URL host/path识别，抖音仅share/playlist与share/album，不挡share/video、不匹配外站query字符串；保留显式qishui/playlist命名路径的既有回归。
 - 顺序：先补XCTest边界（不运行、不云测），静态契约红灯证据（仅源码检查，非Swift测试）→实现→静态绿灯→原审核线程0ee226ec复审→通过后合并main与仅打包→核验IPA身份/大小/哈希并交付。无后端/D1/Android/手机变更。
+- 2026-11-29 18:02复审返回：固定审核开发二 e882dbd7-0858-4586-b537-89c795f08737 对测试b86e73e/修复61bb758确认三项阻断消除，通过逐行源码复审；未编译/未执行XCTest。开发本轮独立核对代码与远端同为61bb758，main仍ffbb921。下一步只允许合并main并手动ios-package-only，禁止触发或重跑ios-unsigned模拟器工作流；IPA编译和Ken真机验收仍分别待完成。
 
 # 历史：阿噗音乐 iOS build 9 — 阶段计划（2026-11-28）
 
