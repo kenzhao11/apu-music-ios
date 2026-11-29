@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import OSLog
 
@@ -52,6 +53,13 @@ enum CompatibleAudio {
         }
         // Never accept an HTML/JSON error merely because a MIME claims audio.
         throw PlaybackError.unavailable("服务器返回的文件不是可识别的音频，请稍后重试。")
+    }
+
+    /// The real media length of a downloaded file. `nil` when the container
+    /// does not expose one, which always means "cannot judge" — never "short".
+    static func audioDuration(_ file: URL) -> Double? {
+        let seconds = AVURLAsset(url: file).duration.seconds
+        return seconds.isFinite && seconds > 0 ? seconds : nil
     }
 
     private static func parseContentRange(_ header: String) -> (end: Int64, total: Int64)? {
@@ -165,6 +173,13 @@ final class BackgroundAudioDownload: NSObject, URLSessionDownloadDelegate, @unch
         do {
             guard let response = downloadTask.response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             let ext = try CompatibleAudio.validate(location, response: response)
+            // A source can answer with a trial clip. Reject it only when the
+            // song's own duration is known and the file is clearly shorter, so
+            // an unknown duration never blocks a complete download.
+            if let track = metadata.track,
+               AudioCompleteness.isClearlyShorter(actual: CompatibleAudio.audioDuration(location), expected: track.duration) {
+                throw PlaybackError.incomplete("这首歌只有试听片段，不能保存。")
+            }
             let saved = FileManager.default.temporaryDirectory.appendingPathComponent("apu-\(metadata.id).\(ext)")
             try FileManager.default.moveItem(at: location, to: saved)
             if let job = jobs[metadata.id] {
@@ -178,6 +193,12 @@ final class BackgroundAudioDownload: NSObject, URLSessionDownloadDelegate, @unch
                 try? FileManager.default.removeItem(at: saved)
             }
         } catch {
+            // A proven trial clip is final: retrying would fetch the same
+            // 30 seconds again. Mark the attempt so the retry path is skipped.
+            if (error as? PlaybackError)?.isIncompletePreview == true {
+                metadata.attempt = 1
+                setMetadata(metadata, on: downloadTask)
+            }
             if let job = jobs[metadata.id] {
                 job.fileError = error
             } else {

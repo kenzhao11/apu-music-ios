@@ -26,8 +26,8 @@ final class PlaybackLyrics: ObservableObject {
     @Published var currentIndex = 0
 
     func follow(position: Double) {
-        guard let index = lines.firstIndex(where: { $0.start <= position && $0.end >= position }),
-              index != currentIndex else { return }
+        let index = LyricTimeline.index(at: position, in: lines)
+        guard index != currentIndex else { return }
         currentIndex = index
     }
 }
@@ -66,6 +66,8 @@ final class Player: ObservableObject {
     private var selection = UUID()
     private var wantsPlayback = false
     private var startedPlaying = false
+    /// Set once a playing item's real length was compared with the song's.
+    private var completenessVerified = false
     private var prefetched: (key: String, playback: PreparedPlayback, time: ContinuousClock.Instant)?
     private var selectedAt = ContinuousClock.now
     private var loggedStart = false
@@ -96,7 +98,11 @@ final class Player: ObservableObject {
 
     func markUnavailable(_ track: Track) {
         // A disabled row must not interrupt the song already playing or open a sheet.
-        availabilityNotice = "此歌曲暂不可用"
+        showNotice("此歌曲暂不可用")
+    }
+
+    private func showNotice(_ text: String) {
+        availabilityNotice = text
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
@@ -211,12 +217,15 @@ final class Player: ObservableObject {
         self.engine = engine
         engine.volume = volume
         startedPlaying = false
+        completenessVerified = false
 
         itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, self.engine?.currentItem === item else { return }
                 if item.status == .failed {
                     self.handleItemFailure(item, error: item.error)
+                } else if item.status == .readyToPlay {
+                    self.verifyAudioIsComplete(item)
                 }
             }
         }
@@ -266,6 +275,25 @@ final class Player: ObservableObject {
         }
     }
 
+    /// Rejects a trial clip only when both lengths are known: the item must
+    /// expose a finite duration and the song must carry one. Anything unknown
+    /// is played, so a missing metadata field never blocks a complete song.
+    private func verifyAudioIsComplete(_ item: AVPlayerItem) {
+        guard !completenessVerified, engine?.currentItem === item, let track = current else { return }
+        let expected = track.duration
+        guard let expected, expected.isFinite, expected > 0 else {
+            completenessVerified = true
+            return
+        }
+        let actual = item.duration.seconds
+        guard actual.isFinite, actual > 0 else { return }   // ask again on the next tick
+        completenessVerified = true
+        guard AudioCompleteness.isClearlyShorter(actual: actual, expected: expected) else { return }
+        Self.logger.error("Preview-only audio selected_id=\(track.playbackSelectionID, privacy: .private) actual=\(actual) expected=\(expected)")
+        showNotice("这首只有试听片段，已跳过")
+        reportPlaybackFailure(PlaybackError.incomplete("这首只有试听片段，已跳过"), skipToNext: true)
+    }
+
     /// A failed AVPlayer item is reported as-is: the website stops on a
     /// failed task and skips the song instead of retrying with converted
     /// bytes or a different source.
@@ -301,10 +329,15 @@ final class Player: ObservableObject {
     }
 
     private func reportPlaybackFailure(_ error: Error, skipToNext: Bool = false) {
-        let definitive = (error as? PlaybackError)?.isUnplayable == true
+        let playbackError = error as? PlaybackError
+        // A backend refusal and a proven trial clip both step over the song;
+        // only a transient error stays on screen waiting for a user retry.
+        let definitive = playbackError?.isUnplayable == true || playbackError?.isIncompletePreview == true
         playbackFailed = true
         wantsPlayback = false
-        if (error as? PlaybackError)?.isUnplayable == true {
+        if playbackError?.isIncompletePreview == true {
+            playbackMessage = playbackError?.errorDescription ?? "这首只有试听片段，已跳过"
+        } else if playbackError?.isUnplayable == true {
             playbackMessage = "此歌曲暂不可用"
         } else if let urlError = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut].contains(urlError.code) {
             playbackMessage = "无法播放当前歌曲"
@@ -357,6 +390,7 @@ final class Player: ObservableObject {
                 }
                 self.progress.update(position: position, duration: duration.isFinite ? max(duration, 0) : 0)
                 self.lyrics.follow(position: position)
+                if let item = engine.currentItem { self.verifyAudioIsComplete(item) }
             }
         }
     }

@@ -28,7 +28,6 @@ private enum ApuTheme {
 
 struct MusicShell: View {
     @EnvironmentObject private var player: Player
-    @EnvironmentObject private var downloads: DownloadManager
     @EnvironmentObject private var favorites: FavoriteLibrary
     @State private var selectedTab = 0
     @State private var playerPresented = false
@@ -107,14 +106,6 @@ struct MusicShell: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
-        .alert("下载提示", isPresented: Binding(
-            get: { downloads.alertMessage != nil },
-            set: { if !$0 { downloads.alertMessage = nil } }
-        )) {
-            Button("好", role: .cancel) { downloads.alertMessage = nil }
-        } message: {
-            Text(downloads.alertMessage ?? "")
-        }
         .alert("收藏提示", isPresented: Binding(
             get: { favorites.errorMessage != nil },
             set: { if !$0 { favorites.errorMessage = nil } }
@@ -123,6 +114,9 @@ struct MusicShell: View {
         } message: {
             Text(favorites.errorMessage ?? "")
         }
+        // Download alerts live in their own view: observing the manager from
+        // the shell would rebuild every tab on each progress update.
+        .background(DownloadAlerts())
         .task {
             if ProcessInfo.processInfo.arguments.contains("-ui-testing") { player.volume = 0 }
         }
@@ -144,6 +138,24 @@ struct MusicShell: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// Only this view observes the download manager's alert. It is a zero-sized
+/// background so the shell itself never rebuilds on progress updates.
+struct DownloadAlerts: View {
+    @EnvironmentObject private var downloads: DownloadManager
+
+    var body: some View {
+        Color.clear
+            .alert("下载提示", isPresented: Binding(
+                get: { downloads.alertMessage != nil },
+                set: { if !$0 { downloads.alertMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { downloads.alertMessage = nil }
+            } message: {
+                Text(downloads.alertMessage ?? "")
+            }
     }
 }
 
@@ -241,7 +253,12 @@ struct HomeScreen: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink { SearchScreen(openPlayer: openPlayer) } label: { Image(systemName: "magnifyingglass") }
+                    // This page pushes SearchScreen; it must not open a second
+                    // NavigationStack inside a pushed view, or the search bar
+                    // never reaches the visible navigation bar.
+                    NavigationLink {
+                        SearchScreen(openPlayer: openPlayer, embedsNavigationStack: false)
+                    } label: { Image(systemName: "magnifyingglass") }
                         .accessibilityLabel("搜索音乐")
                         .accessibilityIdentifier("搜索音乐")
                 }
@@ -274,6 +291,10 @@ struct HomeScreen: View {
 
 struct SearchScreen: View {
     var openPlayer: () -> Void
+    /// False when the caller already owns a NavigationStack (the home screen
+    /// pushes this page). A second stack inside a pushed view does not share
+    /// the outer navigation bar, so its `.searchable` field never appears.
+    var embedsNavigationStack = true
     @EnvironmentObject private var player: Player
     @State private var query = ""
     @State private var tracks: [Track] = []
@@ -285,8 +306,15 @@ struct SearchScreen: View {
     private var groups: [SearchGroup] { SearchGrouping.groups(for: tracks, query: query) }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
+        if embedsNavigationStack {
+            NavigationStack { searchContent }
+        } else {
+            searchContent
+        }
+    }
+
+    private var searchContent: some View {
+        VStack(spacing: 0) {
                 if !groups.isEmpty {
                     ScrollView(.horizontal) {
                         HStack(spacing: 21) {
@@ -313,11 +341,34 @@ struct SearchScreen: View {
                         if isLoading && tracks.isEmpty {
                             ForEach(0..<8, id: \.self) { _ in TrackSkeletonRow() }
                         } else if let group = groups.first(where: { $0.title == selectedGroup }) {
-                            if group.title == "专辑" || group.title == "歌手" {
+                            if group.title == "专辑" {
                                 ForEach(Array(group.names.enumerated()), id: \.offset) { _, name in
                                     Text(name).font(.system(size: 15, weight: .medium))
                                         .foregroundStyle(.white).frame(height: 60, alignment: .leading)
                                         .padding(.horizontal, 16)
+                                }
+                            } else if group.title == "音乐人" {
+                                ForEach(Array(group.names.enumerated()), id: \.offset) { _, name in
+                                    NavigationLink { ArtistScreen(name: name, openPlayer: openPlayer) } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "music.mic")
+                                                .font(.system(size: 18, weight: .regular))
+                                                .foregroundStyle(ApuTheme.accent)
+                                                .frame(width: 42, height: 42)
+                                                .background(Color(white: 0.12))
+                                                .clipShape(Circle())
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(name).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).lineLimit(1)
+                                                Text("音乐人").font(.system(size: 12)).foregroundStyle(.secondary)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+                                        }
+                                        .frame(height: 60)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("音乐人-\(name)")
                                 }
                             } else {
                                 ForEach(Array(group.tracks.enumerated()), id: \.element.id) { index, track in
@@ -332,7 +383,7 @@ struct SearchScreen: View {
                             Text(error.isEmpty ? "没有找到歌曲" : error)
                                 .font(.system(size: 14)).foregroundStyle(Color.gray).padding(16)
                         } else if query.isEmpty {
-                            Text("搜索歌曲、专辑或歌手")
+                            Text("搜索歌曲、音乐人或专辑")
                                 .font(.system(size: 14)).foregroundStyle(Color.gray).padding(.horizontal, 16).padding(.top, 16)
                         }
                     }
@@ -341,14 +392,13 @@ struct SearchScreen: View {
             }
             .background(Color.black)
             .navigationTitle("搜索").navigationBarTitleDisplayMode(.large).accessibilityIdentifier("搜索页面")
-            .searchable(text: $query, prompt: "歌曲、歌手或专辑")
+            .searchable(text: $query, prompt: "歌曲、音乐人或专辑")
             .task(id: requestKey) {
                 guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { tracks = []; return }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
                 await search()
             }
-        }
     }
 
     private func search() async {
@@ -370,6 +420,91 @@ struct SearchScreen: View {
             guard !Task.isCancelled else { return }
             tracks = []
             self.error = "搜索暂时不可用"
+        }
+    }
+}
+
+struct ArtistScreen: View {
+    var name: String
+    var openPlayer: () -> Void
+    @EnvironmentObject private var player: Player
+    @State private var tracks: [Track] = []
+    @State private var isLoading = true
+    @State private var message = ""
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 16) {
+                    Image(systemName: "music.mic")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(ApuTheme.accent)
+                        .frame(width: 96, height: 96)
+                        .background(Color(white: 0.12))
+                        .clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(name).font(.system(size: 21, weight: .bold)).lineLimit(2)
+                        Text("音乐人").font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 14)
+                .padding(.bottom, 18)
+                if isLoading {
+                    ForEach(0..<6, id: \.self) { _ in TrackSkeletonRow() }
+                } else if tracks.isEmpty {
+                    Text(message.isEmpty ? "没有找到这位音乐人的歌曲" : message)
+                        .font(.system(size: 14)).foregroundStyle(Color.gray)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 16)
+                } else {
+                    HStack {
+                        Text("热门歌曲").font(.system(size: 19, weight: .bold))
+                        Spacer()
+                        Button {
+                            if let first = tracks.first(where: \.canPlay) {
+                                player.setQueue(tracks, start: first)
+                                openPlayer()
+                            }
+                        } label: {
+                            Label("播放", systemImage: "play.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 16).padding(.vertical, 9)
+                                .background(ApuTheme.accent).clipShape(Capsule())
+                        }
+                    }
+                    .padding(.bottom, 8)
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                        TrackRow(track: track, index: index + 1, active: !track.canPlay) {
+                            guard track.canPlay else { player.markUnavailable(track); return }
+                            player.setQueue(tracks, start: track)
+                            openPlayer()
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .background(Color.black)
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("音乐人页面")
+        .task { await load() }
+    }
+
+    /// Same search call the search page already uses; no new backend endpoint.
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let merged = TrackDeduplicator.merge(try await MusicAPI.searchTracks(name))
+            let mine = SearchGrouping.tracks(forArtist: name, in: merged)
+            tracks = mine
+            message = mine.isEmpty ? "没有找到这位音乐人的歌曲" : ""
+        } catch {
+            tracks = []
+            message = "音乐人页面暂时无法加载"
         }
     }
 }
@@ -570,7 +705,8 @@ struct NowPlayingScreen: View {
     @EnvironmentObject private var downloads: DownloadManager
     @EnvironmentObject private var favorites: FavoriteLibrary
     @Environment(\.dismiss) private var dismiss
-    @State private var showingLyrics = false
+    @State private var showingLyrics = true
+    @State private var showingFullLyrics = false
     @State private var showingQueue = false
     @State private var coverOffset: CGFloat = 0
     @State private var coverOpacity: Double = 1
@@ -609,7 +745,7 @@ struct NowPlayingScreen: View {
                         }
                         Button { if let current = player.current { downloads.download(current) } } label: {
                             if let progress = downloads.progress[player.current?.id ?? ""] {
-                                if downloads.preparing.contains(player.current?.id ?? "") { ProgressView() }
+                                if downloads.preparing.contains(player.current?.id ?? "") && progress < 0.01 { ProgressView() }
                                 else { ProgressView(value: progress).frame(width: 22) }
                             } else {
                                 Image(systemName: "arrow.down.to.line").font(.system(size: 20)).foregroundStyle(.white)
@@ -649,8 +785,12 @@ struct NowPlayingScreen: View {
                         Button { showingQueue = true } label: { Label("播放队列", systemImage: "list.bullet").foregroundStyle(.white) }
                     }.font(.system(size: 14)).padding(.top, 12)
                     if showingLyrics {
-                        PlayingLyrics(lyrics: player.lyrics)
-                            .playerExclusionZone()
+                        Button { showingFullLyrics = true } label: {
+                            LyricsPreview(lyrics: player.lyrics)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("展开歌词")
+                        .playerExclusionZone()
                     }
                 }
                 .padding(.horizontal, 23).padding(.bottom, 22)
@@ -672,6 +812,9 @@ struct NowPlayingScreen: View {
         .coordinateSpace(name: "player")
         .onPreferenceChange(PlayerExclusionFramesKey.self) { exclusionFrames = $0 }
         .simultaneousGesture(pageSwipe)
+        .fullScreenCover(isPresented: $showingFullLyrics) {
+            LyricsScreen(lyrics: player.lyrics).environmentObject(player)
+        }
         .sheet(isPresented: $showingQueue) {
             NavigationStack {
                 List {
@@ -872,8 +1015,125 @@ struct DownloadedScreen: View {
     }
 }
 
+/// The compact lyrics block on the player page: three lines around the
+/// current one, no nested scrolling, tap opens the full-screen view.
+struct LyricsPreview: View {
+    @ObservedObject var lyrics: PlaybackLyrics
+
+    private var window: [Int] {
+        guard !lyrics.lines.isEmpty else { return [] }
+        let start = max(0, lyrics.currentIndex - 1)
+        return Array(start..<min(lyrics.lines.count, start + 3))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text("歌词").font(.system(size: 13, weight: .semibold))
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 10, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.secondary)
+            if lyrics.lines.isEmpty {
+                Text(lyrics.text.isEmpty ? "暂无歌词" : lyrics.text)
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ForEach(window, id: \.self) { index in
+                    Text(lyrics.lines[index].text.isEmpty ? "♪" : lyrics.lines[index].text)
+                        .font(.system(size: index == lyrics.currentIndex ? 16 : 13,
+                                     weight: index == lyrics.currentIndex ? .semibold : .regular))
+                        .foregroundStyle(index == lyrics.currentIndex ? Color.white : Color(white: 0.62))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityIdentifier("歌词预览")
+    }
+}
+
+struct LyricsScreen: View {
+    @ObservedObject var lyrics: PlaybackLyrics
+    @EnvironmentObject private var player: Player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(white: 0.18), Color.black], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("关闭歌词")
+                    Spacer(minLength: 0)
+                    VStack(spacing: 2) {
+                        Text(player.current?.song ?? "").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        Text(player.current?.singer ?? "").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                if lyrics.lines.isEmpty {
+                    Spacer(minLength: 0)
+                    Text(lyrics.text.isEmpty ? "暂无歌词" : lyrics.text)
+                        .font(.system(size: 17)).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                    Spacer(minLength: 0)
+                } else {
+                    PlayingLyrics(lyrics: lyrics, height: nil)
+                }
+                LyricsControlBar()
+            }
+        }
+        .accessibilityIdentifier("全屏歌词")
+    }
+}
+
+struct LyricsControlBar: View {
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        VStack(spacing: 6) {
+            PlaybackProgressControls(progress: player.progress, seek: player.seek)
+            HStack(spacing: 40) {
+                Button { Task { await player.previous() } } label: {
+                    Image(systemName: "backward.end.fill").font(.system(size: 22))
+                }
+                .accessibilityLabel("上一首")
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 24, weight: .bold))
+                        .frame(width: 58, height: 58)
+                        .background(.white).foregroundStyle(.black).clipShape(Circle())
+                }
+                .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+                Button { Task { await player.next() } } label: {
+                    Image(systemName: "forward.end.fill").font(.system(size: 22))
+                }
+                .accessibilityLabel("下一首")
+            }
+            .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
+    }
+}
+
 struct PlayingLyrics: View {
     @ObservedObject var lyrics: PlaybackLyrics
+    /// `nil` lets the scroll view take all remaining height (full-screen use).
+    var height: CGFloat? = 150
 
     var body: some View {
         if lyrics.lines.isEmpty {
@@ -895,7 +1155,8 @@ struct PlayingLyrics: View {
                         }
                     }.padding(.vertical, 30)
                 }
-                .frame(height: 150)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
                 .onAppear { proxy.scrollTo(lyrics.currentIndex, anchor: .center) }
                 .onChange(of: lyrics.currentIndex) { index in
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(index, anchor: .center) }
@@ -965,19 +1226,22 @@ struct TrackRow: View {
             }
             Button { downloads.download(track) } label: {
                 if let progress = downloads.progress[track.id] {
-                    if downloads.preparing.contains(track.id) { ProgressView() }
+                    // Queued jobs still sit at zero; running ones show a bar.
+                    if downloads.preparing.contains(track.id) && progress < 0.01 { ProgressView() }
                     else { ProgressView(value: progress).frame(width: 21) }
                 } else if downloads.errors[track.id] != nil {
                     Image(systemName: "exclamationmark.circle")
                         .font(.system(size: 15)).foregroundStyle(Color.orange)
                 } else {
-                    Image(systemName: DownloadStore.localURL(for: track) == nil ? "arrow.down.to.line" : "checkmark.circle.fill")
+                    // The in-memory index replaces a filesystem lookup in every
+                    // row body, which used to lock and decode the download list.
+                    Image(systemName: downloads.isDownloaded(track) ? "checkmark.circle.fill" : "arrow.down.to.line")
                         .font(.system(size: 15)).foregroundStyle(.secondary)
                 }
             }
             .frame(width: 30, height: 44)
             .buttonStyle(.plain)
-            .disabled(unavailable || DownloadStore.localURL(for: track) != nil)
+            .disabled(unavailable || downloads.isDownloaded(track))
             .accessibilityLabel("下载\(track.song)")
             Menu {
                 Button { addFavorite() } label: { Label(favorites.contains(track) ? "从喜欢的歌曲移除" : "加入喜欢的歌曲", systemImage: "heart") }

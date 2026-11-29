@@ -339,6 +339,63 @@ final class MusicModelTests: XCTestCase {
         XCTAssertEqual(lyrics.timedLines[0].end, 12.48, accuracy: 0.001)
     }
 
+    func testArtistGroupListsNamesAndFiltersOnlyCreditedSongs() throws {
+        let tracks = [
+            Track(id: "1", platform: "tencent", song: "晴天", singer: "周杰伦"),
+            Track(id: "2", platform: "netease", song: "屋顶", singer: "周杰伦/温岚"),
+            Track(id: "3", platform: "kugou", song: "Hello", singer: "Adele"),
+            Track(id: "4", platform: "tencent", song: "Stay", singer: "A feat. B"),
+        ]
+
+        let groups = SearchGrouping.groups(for: tracks, query: "周杰伦")
+
+        // The result page offers an artist tab; the old "歌手" text tab is gone.
+        XCTAssertTrue(groups.contains { $0.title == "音乐人" })
+        XCTAssertFalse(groups.contains { $0.title == "歌手" })
+
+        // Tapping an artist shows that artist's songs only.
+        XCTAssertEqual(SearchGrouping.tracks(forArtist: "周杰伦", in: tracks).map(\.id), ["1", "2"])
+        XCTAssertEqual(SearchGrouping.tracks(forArtist: "Adele", in: tracks).map(\.id), ["3"])
+        // A "feat." credit names both artists.
+        XCTAssertEqual(SearchGrouping.tracks(forArtist: "B", in: tracks).map(\.id), ["4"])
+        XCTAssertTrue(SearchGrouping.tracks(forArtist: "不存在的歌手", in: tracks).isEmpty)
+    }
+
+    func testLyricTimelineKeepsTheLastStartedLineAcrossGaps() throws {
+        let json = Data(#"{"available":true,"plain":"[00:10.000]A\n[00:14.000]B\n[00:20.000]C"}"#.utf8)
+        let lines = try JSONDecoder().decode(Lyrics.self, from: json).timedLines
+
+        XCTAssertEqual(LyricTimeline.index(at: 0, in: lines), 0)
+        XCTAssertEqual(LyricTimeline.index(at: 9.99, in: lines), 0)
+        XCTAssertEqual(LyricTimeline.index(at: 10, in: lines), 0)
+        // The old range test returned nil inside the 2 ms gap between lines.
+        XCTAssertEqual(LyricTimeline.index(at: 13.99, in: lines), 0)
+        XCTAssertEqual(LyricTimeline.index(at: 14, in: lines), 1)
+        XCTAssertEqual(LyricTimeline.index(at: 99, in: lines), 2)
+        XCTAssertEqual(LyricTimeline.index(at: 42, in: []), 0)
+    }
+
+    func testPreviewAudioIsRejectedOnlyWhenClearlyShorter() {
+        XCTAssertTrue(AudioCompleteness.isClearlyShorter(actual: 30, expected: 240))
+        XCTAssertTrue(AudioCompleteness.isClearlyShorter(actual: 200, expected: 240))
+        // 85% or more is treated as the whole song, never as a preview.
+        XCTAssertFalse(AudioCompleteness.isClearlyShorter(actual: 204, expected: 240))
+        XCTAssertFalse(AudioCompleteness.isClearlyShorter(actual: 239, expected: 240))
+        // Unknown lengths must never block a complete song.
+        XCTAssertFalse(AudioCompleteness.isClearlyShorter(actual: 30, expected: nil))
+        XCTAssertFalse(AudioCompleteness.isClearlyShorter(actual: nil, expected: 240))
+        XCTAssertFalse(AudioCompleteness.isClearlyShorter(actual: 0, expected: 240))
+    }
+
+    func testDownloadProgressPublishesOnlyOnMeaningfulChange() {
+        XCTAssertTrue(DownloadProgressGate.shouldPublish(previous: nil, next: 0, elapsed: 0))
+        XCTAssertFalse(DownloadProgressGate.shouldPublish(previous: 0.10, next: 0.105, elapsed: 0.05))
+        XCTAssertTrue(DownloadProgressGate.shouldPublish(previous: 0.10, next: 0.12, elapsed: 0.05))
+        XCTAssertTrue(DownloadProgressGate.shouldPublish(previous: 0.10, next: 0.101, elapsed: 0.25))
+        XCTAssertTrue(DownloadProgressGate.shouldPublish(previous: 0.98, next: 1.0, elapsed: 0.01))
+        XCTAssertFalse(DownloadProgressGate.shouldPublish(previous: 0.5, next: 0.4, elapsed: 1))
+    }
+
     private func track(_ id: String) -> Track {
         Track(id: id, platform: "netease", song: id, singer: "Artist", playable: true)
     }

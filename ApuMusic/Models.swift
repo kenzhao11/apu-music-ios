@@ -155,17 +155,42 @@ enum PlaybackError: LocalizedError {
     /// Reported by the backend when no source can ever play this song. The
     /// website marks such a track and steps over it, so the app does the same.
     case unplayable(String)
+    /// The audio is clearly shorter than the song it claims to be (a trial
+    /// clip). Only raised when both durations are known.
+    case incomplete(String)
 
     var errorDescription: String? {
         switch self {
         case .unavailable(let message): return message
         case .unplayable(let message): return message
+        case .incomplete(let message): return message
         }
     }
 
     var isUnplayable: Bool {
         if case .unplayable = self { return true }
         return false
+    }
+
+    var isIncompletePreview: Bool {
+        if case .incomplete = self { return true }
+        return false
+    }
+}
+
+/// Some sources answer with a 30-second trial clip while claiming the whole
+/// song. The app only rejects audio when it can prove the clip is short: both
+/// durations must be known and the audio must be under 85% of the song.
+/// An unknown duration is always played, so a missing metadata field can never
+/// turn a complete song into “unavailable”.
+enum AudioCompleteness {
+    static let minimumFraction = 0.85
+
+    static func isClearlyShorter(actual: Double?, expected: Double?) -> Bool {
+        guard let actual, let expected,
+              actual.isFinite, expected.isFinite,
+              expected > 0, actual > 0 else { return false }
+        return actual < expected * minimumFraction
     }
 }
 
@@ -184,7 +209,13 @@ enum PlaybackFailure {
     }
 
     static func message(_ error: Error) -> String {
-        if (error as? PlaybackError)?.isUnplayable == true { return "这首歌暂时无法播放。" }
+        if let playback = error as? PlaybackError {
+            switch playback {
+            case .incomplete: return "这首歌只有试听片段，不能保存。"
+            case .unplayable: return "这首歌暂时无法播放。"
+            case .unavailable: break
+            }
+        }
         if isNetwork(error) { return "网络连接不稳定，请稍后重试。" }
         return "音频暂时无法获取，请稍后重试。"
     }
@@ -432,8 +463,40 @@ enum SearchGrouping {
             SearchGroup(title: "最佳匹配", tracks: best.map { [$0] } ?? []),
             SearchGroup(title: "歌曲", tracks: tracks),
             SearchGroup(title: "专辑", names: unique(tracks.compactMap(\.album))),
-            SearchGroup(title: "歌手", names: unique(tracks.map(\.singer)))
+            SearchGroup(title: "音乐人", names: unique(tracks.map(\.singer)))
         ].filter { !$0.tracks.isEmpty || !$0.names.isEmpty }
+    }
+
+    /// Songs credited to one artist row. A row's `singer` can list several
+    /// names ("周杰伦/袁咏琳", "A & B", "A feat. B"); a track belongs to the
+    /// artist when the whole credit line matches or any single credited name
+    /// does, so the artist page shows that artist's songs and nothing else.
+    static func tracks(forArtist name: String, in tracks: [Track]) -> [Track] {
+        let wanted = TrackText.normalized(name)
+        guard !wanted.isEmpty else { return [] }
+        return tracks.filter { track in
+            TrackText.normalized(track.singer) == wanted
+                || artistCredits(track.singer).contains(wanted)
+        }
+    }
+
+    private static let creditSplitter = try! NSRegularExpression(
+        pattern: "(?i)\\b(?:feat\\.?|ft\\.?|featuring)\\b"
+    )
+
+    private static func artistCredits(_ value: String) -> [String] {
+        var pieces: [String] = []
+        for part in value.components(separatedBy: CharacterSet(charactersIn: "/、,，&;；")) {
+            let whole = NSRange(part.startIndex..<part.endIndex, in: part)
+            var cursor = part.startIndex
+            for match in creditSplitter.matches(in: part, range: whole) {
+                guard let range = Range(match.range, in: part) else { continue }
+                pieces.append(String(part[cursor..<range.lowerBound]))
+                cursor = range.upperBound
+            }
+            pieces.append(String(part[cursor...]))
+        }
+        return pieces.map { TrackText.normalized($0) }.filter { !$0.isEmpty }
     }
 
     private static func unique(_ values: [String]) -> [String] {
@@ -759,6 +822,20 @@ struct Lyrics: Decodable {
         return lines
     }
 }
+/// Which lyric line the playhead is on. The last line whose start has passed
+/// is current, so a line stays highlighted through the small gaps between
+/// timestamps, before the first line, and after the last one.
+enum LyricTimeline {
+    static func index(at position: Double, in lines: [LyricLine]) -> Int {
+        guard !lines.isEmpty, position.isFinite else { return 0 }
+        var current = 0
+        for (offset, line) in lines.enumerated() {
+            if line.start <= position { current = offset } else { break }
+        }
+        return current
+    }
+}
+
 struct LyricLine: Decodable {
     var start: Double
     var end: Double
@@ -879,6 +956,9 @@ enum DownloadStore {
     private static let lock = NSLock()
     private static let failureKey = "apu.download.failures"
     static let failureNotification = Notification.Name("ApuMusic.downloadFailure")
+    /// Posted after the stored download list changes, so views can refresh a
+    /// cached index instead of touching the filesystem from their body.
+    static let changeNotification = Notification.Name("ApuMusic.downloadChanged")
     private static var records: [DownloadedTrack] {
         get {
             guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
@@ -899,23 +979,26 @@ enum DownloadStore {
         return fileURL(item)
     }
     static func add(_ track: Track, file: URL) throws {
-        lock.lock()
-        defer { lock.unlock() }
         let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("\(UUID().uuidString).\(file.pathExtension)")
         try FileManager.default.copyItem(at: file, to: destination)
+        lock.lock()
         var updated = records
         let replaced = updated.filter { $0.track.id == track.id }
         updated.removeAll { $0.track.id == track.id }
         updated.insert(DownloadedTrack(track: track, filename: destination.lastPathComponent), at: 0)
         records = updated
+        lock.unlock()
         for item in replaced { try? FileManager.default.removeItem(at: fileURL(item)) }
+        // Never post while holding the lock: observers read `tracks` back.
+        NotificationCenter.default.post(name: changeNotification, object: nil)
     }
     static func remove(_ item: DownloadedTrack) {
         lock.lock()
-        defer { lock.unlock() }
-        try? FileManager.default.removeItem(at: fileURL(item))
         records.removeAll { $0.filename == item.filename }
+        lock.unlock()
+        try? FileManager.default.removeItem(at: fileURL(item))
+        NotificationCenter.default.post(name: changeNotification, object: nil)
     }
 
     static func recordFailure(for track: Track, message: String) {

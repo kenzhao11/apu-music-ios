@@ -113,3 +113,23 @@
 - `audio_url` = `/api/v1/playbacks/{id}/audio` → 302 到 `music.zr.wiki` / `music.op.wiki`；不带 Range 时 200 + `Content-Length` + `Accept-Ranges: bytes`；带 Range 时 206 + `Content-Range: bytes a-b/total`。
 - 真实容器不止 flac/mp3/m4a：tencent Style(2582) 返回 **audio/ogg + `OggS`**，当前 `transcodeIfNeeded` 会直接抛“音频格式不受支持”，下载必失败（本次修复点）。
 - 任务对象 `format`/`content_type`/`byte_size` 常为空字符串/null，不能依赖，需从下载响应头+文件头判定。
+
+---
+
+# 阿噗音乐 iOS build10 — 搜索/歌词/试听片段/卡顿（2026-11-29）
+
+## 唯一主交付
+在 build9 源码基线上修 Ken 提的五项：搜索入口与音乐人结果、歌词全屏与跟随、30 秒试听片段、歌单播放/下载卡顿；导入只出方案。分支 `fix/build10-search-lyrics-clip`，未改版本号（build9 尚未打包，避免抢版本）。
+
+## 范围与裁决
+- 只改 6 个 Swift 文件与 XCTest/回归文档；不碰后端、不改线上、不部署、不构建、不操作手机。
+- 搜索：首页右上角入口从“push 一个自带 NavigationStack 的 SearchScreen”改为 sheet（消除嵌套栈）；“歌手”标签改名“音乐人”并可点进艺人页，艺人页复用现有 `GET /api/v1/search` 再按歌手过滤，不新增后端接口。
+- 歌词：播放页默认显示三行歌词预览，点开全屏歌词（大字、当前行高亮、自动滚动、控制条、关闭按钮、下滑关闭由 sheet 语义提供）；`follow` 改为“最后一个 start ≤ 位置”，消除行间空隙不更新。
+- 试听：只在能证明时判定——`AVPlayerItem`/下载文件时长与歌单时长都已知且 < 85% 才判为片段；未知时长一律照播；片段不落盘、记入不可播集合并跳到下一首；不自动删除任何已下载文件，不做替换式“重新下载”。
+- 卡顿：进度发布经 `DownloadProgressGate`（≥1% 或 ≥200ms）；下载状态改内存索引 `downloadedIDs`（`DownloadStore.changeNotification` 驱动），行 body 不再读文件系统；下载并发上限 3；壳视图不再订阅 `DownloadManager`（下载提示拆到 `DownloadAlerts`）。
+- 导入：只做方案。线上 `/collections/resolve|match` 是 404 只读镜像，iOS 无导入入口；dev 版只有 Spotify 解析。需后端实现并部署后才能接，未写死代码。
+
+## 验证边界
+- 本机无 Xcode/Swift 工具链；按仓库既有裁决 **不跑 Swift/XCTest、不跑模拟器、不跑云 CI/云测试**，由固定审核逐行走查 + Ken 真机验收。
+- 新增 4 个 XCTest（艺人分组与过滤、歌词时间轴、片段判定、进度节流）只作为回归文档，不声称运行通过。
+- 真机待验：首页入口搜索框、艺人页、全屏歌词与跟随、片段跳过提示、500 行歌单下载滚动。
