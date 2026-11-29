@@ -133,3 +133,10 @@
 - 本机无 Xcode/Swift 工具链；按仓库既有裁决 **不跑 Swift/XCTest、不跑模拟器、不跑云 CI/云测试**，由固定审核逐行走查 + Ken 真机验收。
 - 新增 4 个 XCTest（艺人分组与过滤、歌词时间轴、片段判定、进度节流）只作为回归文档，不声称运行通过。
 - 真机待验：首页入口搜索框、艺人页、全屏歌词与跟随、片段跳过提示、500 行歌单下载滚动。
+
+## build10 第二轮（2026-11-29 13:0x）Ken 裁决后的范围
+- 艺人：后端 `GET /api/v1/artists/search`（网易艺人搜索）与 `GET /api/v1/artists/{platform}/{id}`（上游 top_songs）；iOS 音乐人标签改用该接口，艺人页优先用真实榜单，取不到再退回按名字搜索。
+- 试听片段：后端 `verifyAudio` 支持 `expectedDuration`，规则＝已知 30 秒字节集或低于 48kbps 下限（双时长已知才判）；命中不缓存、走已有换源（joox 已排最后）；全部只有片段时返回 `error_code=unplayable`。媒体域 text/html/不完整仍由既有 magic+MIME 校验拒绝。iOS 侧已按 85% 判定并跳过、不落盘。
+- 下载：按曲目 `TrackDownload` 观察（只有那一行重绘）；每 1% 或 350ms 发布一次；并发 3；启动时清理被证明是片段/损坏的下载并写 `Documents/download-repair.log`，随后自动重下；`…` 菜单新增“重新下载”（成功后才替换旧文件，不删正常文件）。
+- 导入：后端 resolve+match 已实现并测试；iOS 导入界面未完成（本轮未交付），平台能力见 README/报告。
+- 版本号仍为 9，未构建、未部署、未跑 CI。

@@ -35,3 +35,6 @@
 | IOS-026 | 歌单播放+下载时列表滚动掉帧 | 打开 500 行歌单，连续点 10 首下载并上下滚动 | 下载进度每收到一块就写全局 `@Published`，壳视图与每行 `TrackRow` 都订阅；每行 body 同步调两次 `DownloadStore.localURL`（加锁 + 解 UserDefaults + 逐条 fileExists）；下载无并发上限 | `testDownloadProgressPublishesOnlyOnMeaningfulChange`；真机滚动验收 | build10（未打包） |
 
 > **IOS-027（未实施，等授权）**：收藏歌单导入。线上 Worker 对 `/api/v1/collections/resolve|match` 返回 404（只读镜像），iOS 也没有导入入口；仓库里唯一可用的解析器是 dev 版 mhub-local 且只有 Spotify（有凭据全量、无凭据 embed 前 50 首）。要落地必须先改后端并部署，本轮只出方案（见任务报告），不改代码、不部署。
+| IOS-027 | 搜索页「音乐人」只是歌手字符串，点了没反应；艺人页没有真实热门歌曲 | 搜“周杰伦”，切到音乐人标签；点任一艺人 | 旧实现只把结果里的 singer 当文本列表，没有艺人实体 | 后端新增 `GET /artists/search`、`GET /artists/{platform}/{id}`；`testArtistSearchDecodesStringAndNumericIdentifiers`、`testArtistDetailDecodesTopSongsAsPlayableTracks`；Node 侧 `tests/build10-artists-preview.test.mjs` 5/5 绿 | build10 |
+| IOS-028 | 下载进度刷新整张列表；已下载的 30 秒片段无法清理也无法重下 | 500 行歌单下载并滚动；对已下载片段执行“重新下载” | 进度写进全局 @Published 字典被所有行订阅；行 body 查文件系统；无清理/重下入口 | 改为按曲目 `TrackDownload` 只让对应行观察；启动时仅清理“能同时证明音频与歌曲时长且 <85%”的文件并记录日志；`…` 菜单加“重新下载”；`testDownloadProgressPublishesOnlyOnMeaningfulChange` | build10 |
+| IOS-029 | 收藏歌单不能导入 | 音乐平台公开歌单链接导入 | 线上 Worker 原先对 `/collections/resolve|match` 返回 404，iOS 无入口 | 后端已实现 resolve（Spotify 公开 embed ≤50 首；网易/QQ/Apple 走上游只读解析；汽水 400 明确不支持）与 match（严格同录音匹配、joox 最后）；Node `tests/build10-collections.test.mjs` 5/5 绿。iOS 导入界面未在本轮完成，见任务报告 | build10（iOS 部分未完成） |

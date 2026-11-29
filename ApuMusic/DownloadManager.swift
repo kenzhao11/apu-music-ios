@@ -1,12 +1,14 @@
+import AVFoundation
 import Foundation
+import OSLog
 import SwiftUI
 
-/// How often a download's progress may be published. Every published value
-/// invalidates every view that observes `DownloadManager`, so reporting each
-/// received chunk made a long list re-render dozens of times per second.
+/// How often a download's progress may be published. Each published value
+/// invalidates the one row that observes it, so reporting every received chunk
+/// would still redraw a row dozens of times per second.
 enum DownloadProgressGate {
     static let minimumDelta = 0.01
-    static let minimumInterval: TimeInterval = 0.2
+    static let minimumInterval: TimeInterval = 0.35
 
     static func shouldPublish(previous: Double?, next: Double, elapsed: TimeInterval) -> Bool {
         guard next.isFinite, next >= 0 else { return false }
@@ -18,23 +20,51 @@ enum DownloadProgressGate {
     }
 }
 
+/// One track's download state. Only the row showing that track observes it, so
+/// a progress update redraws one row instead of the whole list.
+@MainActor
+final class TrackDownload: ObservableObject, Identifiable {
+    nonisolated let id: String
+    @Published var progress: Double?
+    @Published var preparing = false
+    @Published var error: String?
+    @Published var downloaded = false
+
+    private var lastValue: Double?
+    private var lastPublishedAt = Date.distantPast
+
+    nonisolated init(id: String) {
+        self.id = id
+    }
+
+    /// Publishes only when the value moved enough to matter.
+    func publish(_ value: Double) {
+        let elapsed = Date().timeIntervalSince(lastPublishedAt)
+        guard DownloadProgressGate.shouldPublish(previous: lastValue, next: value, elapsed: elapsed) else { return }
+        lastValue = value
+        lastPublishedAt = Date()
+        progress = value
+    }
+}
+
 @MainActor
 final class DownloadManager: ObservableObject {
-    @Published private(set) var progress: [String: Double] = [:]
+    /// Rare changes only: a job started/stopped, or a file was saved/removed.
     @Published private(set) var preparing = Set<String>()
     @Published private(set) var errors: [String: String] = [:]
-    /// Track ids that already have a saved file. Kept in memory so a list row
-    /// never has to decode the download list or stat the filesystem while it
-    /// builds its body.
     @Published private(set) var downloadedIDs: Set<String> = []
     @Published var alertMessage: String?
 
+    /// Per-track state, deliberately not published: only the row that already
+    /// has the object observes it.
+    private(set) var states: [String: TrackDownload] = [:]
+
     private static let maximumConcurrent = 3
+    private static let logger = Logger(subsystem: "ApuMusic", category: "download")
 
     private var tasks: [String: Task<Void, Never>] = [:]
     private var failureObserver: NSObjectProtocol?
     private var changeObserver: NSObjectProtocol?
-    private var gates: [String: (value: Double, publishedAt: Date)] = [:]
     private var availableSlots = DownloadManager.maximumConcurrent
     private var slotWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -51,6 +81,7 @@ final class DownloadManager: ObservableObject {
         }
         consumeRestoredFailures()
         refreshDownloadedIndex()
+        repairInvalidDownloads()
     }
 
     deinit {
@@ -61,13 +92,18 @@ final class DownloadManager: ObservableObject {
     private func consumeRestoredFailures() {
         for (trackID, message) in DownloadStore.consumeFailures() {
             errors[trackID] = message
+            states[trackID]?.error = message
             alertMessage = "下载失败：\(message)"
         }
     }
 
     /// One pass over the stored list, off the per-row path.
     func refreshDownloadedIndex() {
-        downloadedIDs = Set(DownloadStore.tracks.map(\.track.id))
+        let ids = Set(DownloadStore.tracks.map(\.track.id))
+        downloadedIDs = ids
+        for (id, state) in states where !ids.contains(id) {
+            state.downloaded = false
+        }
     }
 
     func isDownloaded(_ track: Track) -> Bool {
@@ -75,24 +111,38 @@ final class DownloadManager: ObservableObject {
     }
 
     func download(_ track: Track) {
-        guard tasks[track.id] == nil else { return }
-        // A row the backend already reported as unplayable is never requested.
+        start(track, force: false)
+    }
+
+    /// Explicit "重新下载": the saved file is replaced only after the new copy
+    /// is verified complete, exactly like a first download.
+    func redownload(_ track: Track) {
+        start(track, force: true)
+    }
+
+    private func start(_ track: Track, force: Bool) {
         guard track.canPlay else {
             errors[track.id] = "这首歌暂时无法播放。"
             alertMessage = "下载失败：这首歌暂时无法播放。"
             return
         }
+        // A queued or running transfer always wins; "重新下载" only replaces a
+        // finished file. This keeps one job per track and one owner of its state.
+        guard tasks[track.id] == nil else { return }
+
+        let state = states[track.id] ?? TrackDownload(id: track.id)
+        state.progress = 0
+        state.preparing = true
+        state.error = nil
+        states[track.id] = state
         errors[track.id] = nil
-        progress[track.id] = 0
-        gates[track.id] = (0, .distantPast)
         preparing.insert(track.id)
+
         let job = Task {
             defer {
                 tasks[track.id] = nil
                 preparing.remove(track.id)
-                gates[track.id] = nil
-                if isDownloaded(track) { progress[track.id] = 1 }
-                else { progress[track.id] = nil }
+                state.preparing = false
             }
             do {
                 await acquireSlot()
@@ -102,23 +152,25 @@ final class DownloadManager: ObservableObject {
                 // same matched row, same audio URL.
                 let prepared = try await PlaybackResolver.prepare(track: track, forDownload: true)
                 try Task.checkCancellation()
-                progress[track.id] = 0.01
-                let local = try await CompatibleAudio.localFile(from: prepared.audioURL, track: track) { [weak self] value in
-                    Task { @MainActor in self?.publish(0.01 + value * 0.98, for: track.id) }
+                state.progress = 0.01
+                let local = try await CompatibleAudio.localFile(from: prepared.audioURL, track: track) { value in
+                    Task { @MainActor in state.publish(0.01 + value * 0.98) }
                 }
                 defer { try? FileManager.default.removeItem(at: local) }
                 try Task.checkCancellation()
                 try DownloadStore.add(track, file: local)
-                progress[track.id] = 1
+                state.progress = 1
+                state.downloaded = true
+                state.error = nil
                 downloadedIDs.insert(track.id)
             } catch {
                 guard !Task.isCancelled else { return }
                 let message = PlaybackFailure.message(error)
+                state.error = message
                 errors[track.id] = message
                 alertMessage = "下载失败：\(message)"
             }
         }
-        // `preparing` is already on, so the row shows a spinner while queued.
         tasks[track.id] = job
     }
 
@@ -128,13 +180,52 @@ final class DownloadManager: ObservableObject {
         // prevents a second tap racing the first transfer's cleanup.
     }
 
-    /// Publishes only when the value moved enough to matter.
-    private func publish(_ value: Double, for id: String) {
-        let previous = gates[id]
-        let elapsed = previous.map { Date().timeIntervalSince($0.publishedAt) } ?? .greatestFiniteMagnitude
-        guard DownloadProgressGate.shouldPublish(previous: previous?.value, next: value, elapsed: elapsed) else { return }
-        gates[id] = (value, Date())
-        progress[id] = value
+    /// Removes only downloads this app can prove are a trial clip or broken,
+    /// then asks for the full version again. A file whose duration is unknown
+    /// is left alone.
+    private func repairInvalidDownloads() {
+        let stored = DownloadStore.tracks
+        guard !stored.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            var broken: [(DownloadedTrack, Double, Double)] = []
+            for item in stored {
+                let expected = item.track.duration
+                guard let expected, expected.isFinite, expected > 0 else { continue }
+                let file = DownloadStore.fileURL(item)
+                guard let actual = CompatibleAudio.audioDuration(file) else { continue }
+                guard AudioCompleteness.isClearlyShorter(actual: actual, expected: expected) else { continue }
+                broken.append((item, actual, expected))
+            }
+            guard !broken.isEmpty else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                var lines: [String] = []
+                for (item, actual, expected) in broken {
+                    DownloadStore.remove(item)
+                    lines.append("\(item.track.song) — \(item.track.singer)（音频 \(Int(actual))s / 歌曲 \(Int(expected))s）")
+                    self.download(item.track)
+                }
+                DownloadManager.writeRepairLog(lines)
+            }
+        }
+    }
+
+    /// First cleanup leaves a readable record on the device.
+    private static func writeRepairLog(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let file = directory.appendingPathComponent("download-repair.log")
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        var text = "== \(stamp)\n"
+        for line in lines { text += "- \(line)\n" }
+        logger.notice("Repaired \(lines.count, privacy: .public) incomplete downloads")
+        if let handle = try? FileHandle(forWritingTo: file) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(text.utf8))
+        } else {
+            try? Data(text.utf8).write(to: file)
+        }
     }
 
     /// At most `maximumConcurrent` transfers run at once; the rest wait here.
@@ -143,7 +234,7 @@ final class DownloadManager: ObservableObject {
             availableSlots -= 1
             return
         }
-        await withCheckedContinuation { continuation in
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             slotWaiters.append(continuation)
         }
     }

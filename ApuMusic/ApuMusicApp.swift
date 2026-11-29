@@ -302,8 +302,17 @@ struct SearchScreen: View {
     @State private var isLoading = false
     @State private var selectedGroup = "歌曲"
     @State private var cachedResults: [String: [Track]] = [:]
+    @State private var artists: [ArtistSummary] = []
     private var requestKey: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var groups: [SearchGroup] { SearchGrouping.groups(for: tracks, query: query) }
+    private var groups: [SearchGroup] {
+        var result = SearchGrouping.groups(for: tracks, query: query)
+        // The backend artist search is authoritative; keep the song-derived
+        // names only as a fallback when that call returns nothing.
+        if !artists.isEmpty, !result.contains(where: { $0.title == "音乐人" }) {
+            result.append(SearchGroup(title: "音乐人", names: artists.map(\.name)))
+        }
+        return result
+    }
 
     var body: some View {
         if embedsNavigationStack {
@@ -348,27 +357,14 @@ struct SearchScreen: View {
                                         .padding(.horizontal, 16)
                                 }
                             } else if group.title == "音乐人" {
-                                ForEach(Array(group.names.enumerated()), id: \.offset) { _, name in
-                                    NavigationLink { ArtistScreen(name: name, openPlayer: openPlayer) } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: "music.mic")
-                                                .font(.system(size: 18, weight: .regular))
-                                                .foregroundStyle(ApuTheme.accent)
-                                                .frame(width: 42, height: 42)
-                                                .background(Color(white: 0.12))
-                                                .clipShape(Circle())
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(name).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).lineLimit(1)
-                                                Text("音乐人").font(.system(size: 12)).foregroundStyle(.secondary)
-                                            }
-                                            Spacer(minLength: 0)
-                                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
-                                        }
-                                        .frame(height: 60)
-                                        .contentShape(Rectangle())
+                                if artists.isEmpty {
+                                    ForEach(Array(group.names.enumerated()), id: \.offset) { _, name in
+                                        artistLink(name, platform: "", id: "")
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("音乐人-\(name)")
+                                } else {
+                                    ForEach(artists) { artist in
+                                        artistLink(artist.name, platform: artist.platform, id: artist.id)
+                                    }
                                 }
                             } else {
                                 ForEach(Array(group.tracks.enumerated()), id: \.element.id) { index, track in
@@ -394,11 +390,24 @@ struct SearchScreen: View {
             .navigationTitle("搜索").navigationBarTitleDisplayMode(.large).accessibilityIdentifier("搜索页面")
             .searchable(text: $query, prompt: "歌曲、音乐人或专辑")
             .task(id: requestKey) {
-                guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { tracks = []; return }
+                guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    tracks = []; artists = []; return
+                }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
                 await search()
             }
+    }
+
+    @ViewBuilder
+    private func artistLink(_ name: String, platform: String, id: String) -> some View {
+        NavigationLink {
+            ArtistScreen(name: name, platform: platform, id: id, openPlayer: openPlayer)
+        } label: {
+            ArtistRow(name: name)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("音乐人-\(name)")
     }
 
     private func search() async {
@@ -410,24 +419,56 @@ struct SearchScreen: View {
             return
         }
         do {
-            let result = TrackDeduplicator.merge(try await MusicAPI.searchTracks(requestKey))
+            async let songs = MusicAPI.searchTracks(requestKey)
+            async let artistList = MusicAPI.searchArtists(requestKey)
+            let result = TrackDeduplicator.merge(try await songs)
+            let foundArtists = (try? await artistList) ?? []
             guard !Task.isCancelled else { return }
             tracks = result
+            artists = foundArtists
             cachedResults[requestKey] = result
-            error = tracks.isEmpty ? "没有找到歌曲" : ""
+            error = tracks.isEmpty && foundArtists.isEmpty ? "没有找到歌曲" : ""
             if !groups.contains(where: { $0.title == selectedGroup }) { selectedGroup = groups.first?.title ?? "歌曲" }
         } catch {
             guard !Task.isCancelled else { return }
             tracks = []
+            artists = []
             self.error = "搜索暂时不可用"
         }
     }
 }
 
+struct ArtistRow: View {
+    var name: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "music.mic")
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(ApuTheme.accent)
+                .frame(width: 42, height: 42)
+                .background(Color(white: 0.12))
+                .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).lineLimit(1)
+                Text("音乐人").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+        }
+        .frame(height: 60)
+        .contentShape(Rectangle())
+    }
+}
+
 struct ArtistScreen: View {
     var name: String
+    /// Empty for the fallback row built from song credits.
+    var platform: String = ""
+    var id: String = ""
     var openPlayer: () -> Void
     @EnvironmentObject private var player: Player
+    @State private var displayName = ""
     @State private var tracks: [Track] = []
     @State private var isLoading = true
     @State private var message = ""
@@ -443,7 +484,7 @@ struct ArtistScreen: View {
                         .background(Color(white: 0.12))
                         .clipShape(Circle())
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(name).font(.system(size: 21, weight: .bold)).lineLimit(2)
+                        Text(displayName.isEmpty ? name : displayName).font(.system(size: 21, weight: .bold)).lineLimit(2)
                         Text("音乐人").font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -487,19 +528,33 @@ struct ArtistScreen: View {
             .padding(.horizontal, 16)
         }
         .background(Color.black)
-        .navigationTitle(name)
+        .navigationTitle(displayName.isEmpty ? name : displayName)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("音乐人页面")
         .task { await load() }
     }
 
-    /// Same search call the search page already uses; no new backend endpoint.
+    /// The artist's own list comes from the catalog. When the row has no
+    /// platform id (built from song credits) the page falls back to the same
+    /// search call the search page uses.
     private func load() async {
         isLoading = true
         defer { isLoading = false }
+        if !platform.isEmpty && !id.isEmpty {
+            do {
+                let detail = try await MusicAPI.artistDetail(platform: platform, id: id)
+                displayName = detail.name.isEmpty ? name : detail.name
+                tracks = detail.tracks.filter(\.canPlay)
+                message = tracks.isEmpty ? "没有找到这位音乐人的歌曲" : ""
+                return
+            } catch {
+                // Fall through to the name search rather than showing an error.
+            }
+        }
         do {
             let merged = TrackDeduplicator.merge(try await MusicAPI.searchTracks(name))
             let mine = SearchGrouping.tracks(forArtist: name, in: merged)
+            displayName = name
             tracks = mine
             message = mine.isEmpty ? "没有找到这位音乐人的歌曲" : ""
         } catch {
@@ -744,9 +799,10 @@ struct NowPlayingScreen: View {
                                 .font(.system(size: 23)).foregroundStyle(isFavorite ? Color.pink : .white)
                         }
                         Button { if let current = player.current { downloads.download(current) } } label: {
-                            if let progress = downloads.progress[player.current?.id ?? ""] {
-                                if downloads.preparing.contains(player.current?.id ?? "") && progress < 0.01 { ProgressView() }
-                                else { ProgressView(value: progress).frame(width: 22) }
+                            if let state = downloads.states[player.current?.id ?? ""] {
+                                TrackDownloadControl(state: state, size: 22)
+                            } else if let current = player.current, downloads.isDownloaded(current) {
+                                Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(.secondary)
                             } else {
                                 Image(systemName: "arrow.down.to.line").font(.system(size: 20)).foregroundStyle(.white)
                             }
@@ -755,8 +811,9 @@ struct NowPlayingScreen: View {
                     }
                     PlaybackProgressControls(progress: player.progress, seek: player.seek)
                         .playerExclusionZone()
-                    if let current = player.current, let progress = downloads.progress[current.id] {
-                        ProgressView(value: progress).frame(width: 110)
+                    if let current = player.current,
+                       let state = downloads.states[current.id], let value = state.progress {
+                        ProgressView(value: value).frame(width: 110)
                     }
                     HStack {
                         Button { player.shuffled.toggle() } label: {
@@ -1225,10 +1282,9 @@ struct TrackRow: View {
                     .font(.system(size: 11, design: .rounded)).foregroundStyle(.tertiary)
             }
             Button { downloads.download(track) } label: {
-                if let progress = downloads.progress[track.id] {
-                    // Queued jobs still sit at zero; running ones show a bar.
-                    if downloads.preparing.contains(track.id) && progress < 0.01 { ProgressView() }
-                    else { ProgressView(value: progress).frame(width: 21) }
+                if let state = downloads.states[track.id] {
+                    // Only this row observes this track's progress.
+                    TrackDownloadControl(state: state)
                 } else if downloads.errors[track.id] != nil {
                     Image(systemName: "exclamationmark.circle")
                         .font(.system(size: 15)).foregroundStyle(Color.orange)
@@ -1247,6 +1303,12 @@ struct TrackRow: View {
                 Button { addFavorite() } label: { Label(favorites.contains(track) ? "从喜欢的歌曲移除" : "加入喜欢的歌曲", systemImage: "heart") }
                 ForEach(LibraryStore.playlists) { playlist in
                     Button(playlist.name) { addToPlaylist(playlist) }
+                }
+                if downloads.isDownloaded(track) {
+                    Divider()
+                    // Explicit re-download; the old file is replaced only after
+                    // the new copy is verified complete.
+                    Button("重新下载") { downloads.redownload(track) }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 30, height: 40)
@@ -1365,6 +1427,25 @@ struct PlaylistArtwork: View {
                 .background(Color(white: 0.09))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
+        }
+    }
+}
+
+/// Progress for one track. Observing a per-track object is what keeps a
+/// progress update from redrawing the whole list.
+struct TrackDownloadControl: View {
+    @ObservedObject var state: TrackDownload
+    var size: CGFloat = 21
+
+    var body: some View {
+        if state.preparing && (state.progress ?? 0) < 0.01 {
+            ProgressView()
+        } else if let value = state.progress {
+            ProgressView(value: value).frame(width: size)
+        } else if state.downloaded {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
+        } else {
+            Image(systemName: "arrow.down.to.line").font(.system(size: 15)).foregroundStyle(.secondary)
         }
     }
 }

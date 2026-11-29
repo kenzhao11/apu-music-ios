@@ -96,6 +96,29 @@ enum MusicAPI {
         }
     }
 
+    /// Artists for the search page's artist tab. One read-only call.
+    static func searchArtists(_ query: String) async throws -> [ArtistSummary] {
+        var components = URLComponents(url: try endpoint("artists/search"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [.init(name: "q", value: query), .init(name: "limit", value: "12")]
+        guard let url = components.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.httpShouldHandleCookies = true
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(ArtistSearchResponse.self, from: data).artists
+    }
+
+    /// The artist's songs, in the catalog's own order.
+    static func artistDetail(platform: String, id: String) async throws -> ArtistDetail {
+        let segmentPlatform = platform.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? platform
+        let segmentId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        var request = URLRequest(url: try endpoint("artists/\(segmentPlatform)/\(segmentId)"), timeoutInterval: 12)
+        request.httpShouldHandleCookies = true
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(ArtistDetail.self, from: data)
+    }
+
     static func playbackStatus(id: String, since: String) async throws -> PlaybackStatusResponse {
         guard let segment = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/%"))),
               var components = URLComponents(url: try endpoint("playbacks/\(segment)"), resolvingAgainstBaseURL: false) else {
@@ -506,6 +529,43 @@ enum SearchGrouping {
             return !name.isEmpty && seen.insert(name).inserted
         }
     }
+}
+
+/// One artist row on the search page.
+struct ArtistSummary: Decodable, Identifiable, Hashable {
+    var platform: String
+    var id: String
+    var name: String
+    var cover: String?
+    var albumCount: Int?
+    var songCount: Int?
+
+    private enum CodingKeys: String, CodingKey { case platform, id, name, cover, album_count, song_count }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        platform = try values.decode(String.self, forKey: .platform)
+        if let text = try? values.decode(String.self, forKey: .id) {
+            id = text
+        } else {
+            id = String(try values.decode(Int64.self, forKey: .id))
+        }
+        name = try values.decode(String.self, forKey: .name)
+        cover = try values.decodeIfPresent(String.self, forKey: .cover)
+        albumCount = try values.decodeIfPresent(Int.self, forKey: .album_count)
+        songCount = try values.decodeIfPresent(Int.self, forKey: .song_count)
+    }
+}
+
+struct ArtistSearchResponse: Decodable { var artists: [ArtistSummary] }
+
+/// An artist page: the artist plus the songs the catalog lists for it.
+struct ArtistDetail: Decodable {
+    var platform: String
+    var id: String
+    var name: String
+    var cover: String?
+    var tracks: [Track]
 }
 
 struct SearchGroup: Identifiable {

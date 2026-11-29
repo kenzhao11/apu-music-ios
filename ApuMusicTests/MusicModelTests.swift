@@ -396,6 +396,28 @@ final class MusicModelTests: XCTestCase {
         XCTAssertFalse(DownloadProgressGate.shouldPublish(previous: 0.5, next: 0.4, elapsed: 1))
     }
 
+    func testArtistSearchDecodesStringAndNumericIdentifiers() throws {
+        let json = Data(#"{"artists":[{"platform":"netease","id":6452,"name":"周杰伦","cover":"https://p1/x.jpg","album_count":27,"song_count":400},{"platform":"netease","id":"9","name":"A"}]}"#.utf8)
+
+        let artists = try JSONDecoder().decode(ArtistSearchResponse.self, from: json).artists
+
+        XCTAssertEqual(artists.map(\.id), ["6452", "9"])
+        XCTAssertEqual(artists[0].name, "周杰伦")
+        XCTAssertEqual(artists[0].albumCount, 27)
+        XCTAssertEqual(artists[0].songCount, 400)
+    }
+
+    func testArtistDetailDecodesTopSongsAsPlayableTracks() throws {
+        let json = Data(#"{"platform":"netease","id":"6452","name":"周杰伦","cover":"","tracks":[{"platform":"netease","id":"210049","song":"晴天","singer":"周杰伦","album":"叶惠美","duration":269,"cover":""}]}"#.utf8)
+
+        let detail = try JSONDecoder().decode(ArtistDetail.self, from: json)
+
+        XCTAssertEqual(detail.name, "周杰伦")
+        XCTAssertEqual(detail.tracks.first?.song, "晴天")
+        XCTAssertEqual(detail.tracks.first?.duration, 269)
+        XCTAssertTrue(detail.tracks.first?.canPlay == true)
+    }
+
     private func track(_ id: String) -> Track {
         Track(id: id, platform: "netease", song: id, singer: "Artist", playable: true)
     }
