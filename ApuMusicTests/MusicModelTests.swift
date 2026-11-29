@@ -418,6 +418,35 @@ final class MusicModelTests: XCTestCase {
         XCTAssertTrue(detail.tracks.first?.canPlay == true)
     }
 
+    func testIncompleteArtistHotListKeepsTracksAndDoesNotClaimExhaustion() throws {
+        let json = Data(#"{"platform":"netease","id":"6452","name":"周杰伦","tracks":[{"platform":"netease","id":"210049","song":"晴天","singer":"周杰伦","duration":269}],"incomplete":true,"warnings":["secondary provider unavailable"]}"#.utf8)
+        let detail = try JSONDecoder().decode(ArtistDetail.self, from: json)
+        XCTAssertEqual(detail.tracks.count, 1)
+        XCTAssertEqual(detail.incomplete, true)
+        XCTAssertEqual(detail.warnings, ["secondary provider unavailable"])
+        XCTAssertTrue(detail.needsHotListRetry)
+        XCTAssertEqual(detail.hotListNotice, "部分热门歌曲暂未加载，已显示 1 首，可重试。")
+    }
+
+    func testLegacyArtistHotListWithoutStatusRemainsDecodable() throws {
+        let json = Data(#"{"platform":"netease","id":"6452","name":"周杰伦","tracks":[]}"#.utf8)
+        let detail = try JSONDecoder().decode(ArtistDetail.self, from: json)
+        XCTAssertNil(detail.incomplete)
+        XCTAssertNil(detail.warnings)
+        XCTAssertFalse(detail.needsHotListRetry)
+        XCTAssertEqual(detail.hotListNotice, "没有找到符合条件的原版热门歌曲")
+    }
+
+    func testArtistWarningsAlsoAllowRetryAndCompleteShortfallIsExplicit() throws {
+        let json = Data(#"{"platform":"netease","id":"6452","name":"周杰伦","tracks":[],"incomplete":false,"warnings":["provider unavailable"]}"#.utf8)
+        var detail = try JSONDecoder().decode(ArtistDetail.self, from: json)
+        XCTAssertTrue(detail.needsHotListRetry)
+        XCTAssertEqual(detail.hotListNotice, "部分热门歌曲暂未加载，已显示 0 首，可重试。")
+        detail.warnings = []
+        XCTAssertFalse(detail.needsHotListRetry)
+        XCTAssertEqual(detail.hotListNotice, "没有找到符合条件的原版热门歌曲")
+    }
+
     func testImportResolveDecodesCollectionAndItsRows() throws {
         let json = Data(#"{"platform":"spotify","id":"abc","title":"我的歌单","cover":"https://i.scdn.co/x.jpg","source_url":"https://open.spotify.com/playlist/abc","items":[{"platform":"spotify","id":"t1","song":"和你在一起","singer":"李志","album":"","duration":216,"cover":""},{"id":2138,"song":"亂舞春秋","singer":"周杰倫","duration":240}],"truncated":true,"note":"公开页面最多列出前 50 首"}"#.utf8)
 

@@ -567,6 +567,16 @@ struct ArtistDetail: Decodable {
     var name: String
     var cover: String?
     var tracks: [Track]
+    var incomplete: Bool?
+    var warnings: [String]?
+
+    var needsHotListRetry: Bool { incomplete == true || !(warnings ?? []).isEmpty }
+    var hotListNotice: String {
+        if needsHotListRetry { return "部分热门歌曲暂未加载，已显示 \(tracks.count) 首，可重试。" }
+        if tracks.isEmpty { return "没有找到符合条件的原版热门歌曲" }
+        return "仅找到 \(tracks.count) 首符合条件的原版热门歌曲"
+    }
+    var hotListErrorNotice: String { "艺人热门歌曲暂时无法加载，已显示 \(tracks.count) 首，可重试。" }
 }
 
 struct SearchGroup: Identifiable {

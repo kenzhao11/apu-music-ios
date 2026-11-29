@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -471,6 +472,7 @@ struct ArtistScreen: View {
     @State private var tracks: [Track] = []
     @State private var isLoading = true
     @State private var message = ""
+    @State private var hotListIncomplete = false
     @State private var headerY: CGFloat = 0
     init(name: String, platform: String = "", id: String = "", openPlayer: @escaping () -> Void, initialCover: String? = nil) {
         self.name = name
@@ -511,11 +513,17 @@ struct ArtistScreen: View {
                         .disabled(topTracks.isEmpty).accessibilityLabel("播放热门歌曲")
                     }
                     Text("热门").font(.system(size: 23, weight: .bold))
-                    if isLoading {
+                    if isLoading && tracks.isEmpty {
                         ForEach(0..<5, id: \.self) { _ in TrackSkeletonRow() }
                     } else if topTracks.isEmpty {
-                        Text(message.isEmpty ? "没有找到这位艺人的歌曲" : message)
-                            .foregroundStyle(.secondary).padding(.vertical, 16)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(message.isEmpty ? "没有找到这位艺人的歌曲" : message)
+                                .foregroundStyle(.secondary)
+                            if hotListIncomplete {
+                                Button("重试加载热门歌曲") { Task { await load() } }
+                                    .accessibilityIdentifier("重试艺人热门")
+                            }
+                        }.padding(.vertical, 16)
                     } else {
                         ForEach(Array(topTracks.enumerated()), id: \.element.id) { index, track in
                             Button {
@@ -530,7 +538,16 @@ struct ArtistScreen: View {
                                 }.frame(height: 60).contentShape(Rectangle())
                             }.buttonStyle(.plain).opacity(track.canPlay ? 1 : 0.45)
                         }
-                        if topTracks.count < 10 {
+                        if hotListIncomplete {
+                            HStack {
+                                Text("部分热门歌曲暂未加载，已显示 \(topTracks.count) 首，可重试。")
+                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                                Spacer(minLength: 8)
+                                Button("重试") { Task { await load() } }
+                                    .font(.system(size: 13, weight: .medium))
+                                    .accessibilityIdentifier("重试艺人热门")
+                            }.padding(.vertical, 8)
+                        } else if topTracks.count < 10 {
                             Text("仅找到 \(topTracks.count) 首符合条件的原版热门歌曲")
                                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.vertical, 8)
                         }
@@ -554,6 +571,7 @@ struct ArtistScreen: View {
         defer { isLoading = false }
         guard !platform.isEmpty, !id.isEmpty else {
             tracks = []
+            hotListIncomplete = false
             message = "无法确认艺人来源，暂不能加载热门歌曲"
             return
         }
@@ -562,10 +580,12 @@ struct ArtistScreen: View {
             displayName = detail.name.isEmpty ? name : detail.name
             portrait = detail.cover
             tracks = Array(detail.tracks.prefix(10))
-            message = tracks.isEmpty ? "没有找到符合条件的原版热门歌曲" : ""
+            hotListIncomplete = detail.needsHotListRetry
+            message = tracks.isEmpty && !hotListIncomplete ? detail.hotListNotice : ""
         } catch {
-            tracks = []
-            message = "艺人热门歌曲暂时无法加载"
+            hotListIncomplete = true
+            message = ArtistDetail(platform: platform, id: id, name: name, cover: portrait, tracks: tracks,
+                                   incomplete: true, warnings: ["request failed"]).hotListErrorNotice
         }
     }
 }
@@ -806,7 +826,7 @@ private extension View {
 }
 
 struct NowPlayingScreen: View {
-    @Namespace private var lyricsTransition
+    private let logger = Logger(subsystem: "ApuMusic", category: "lyrics")
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadManager
     @EnvironmentObject private var favorites: FavoriteLibrary
@@ -888,6 +908,7 @@ struct NowPlayingScreen: View {
                         }
                     }
                     LyricsCard(lyrics: player.lyrics, backgroundColor: Color(uiColor: lyricsColor)) {
+                        logger.debug("Lyrics preview tapped; opening full-screen lyrics")
                         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = true }
                     }
                     .matchedGeometryEffect(id: "lyrics-card", in: lyricsTransition, isSource: true)
@@ -1142,8 +1163,8 @@ struct LyricsCard: View {
             LyricsPreview(lyrics: lyrics, backgroundColor: backgroundColor)
         }
         .buttonStyle(.plain)
-        .disabled(!lyrics.hasLyrics)
-        .accessibilityLabel(lyrics.hasLyrics ? "展开歌词" : "暂无歌词")
+        .accessibilityLabel("展开歌词")
+        .accessibilityHint(lyrics.hasLyrics ? "单击打开全屏歌词" : "歌词尚未加载或为空，单击查看全屏歌词页")
     }
 }
 

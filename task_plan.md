@@ -3,12 +3,13 @@
 ## 当前：build12 实施（Ken 2026-11-29 23:51 已确认对照表）
 - 当前执行线程按 Ken 指定保留，不另开开发线程。分支：iOS `fix/build12-lyrics-top10`（基线 a244052），后端 `fix/build12-artist-top10`（基线 c9dc193）。保留既有脏文件，不改 Android。
 - 新授权：编码、本机 Node 先红后绿、使用既有 Actions **仅打包**；仍禁模拟器/云测试、后端部署、远端 D1 写入。测试及包编译不冒充真机通过。
-- 歌词入口：已新增 XCUITest，但未运行，不得称复现。不得凭透明卡片/手势/geometry猜改入口；无运行证据前保留该门。数字 source_id 碰撞是独立接口问题，需显式 external/library 标识且兼容旧调用，不能当作入口根因。
+- Ken 2026-11-30 01:36新裁决：歌词不再要求运行复现用例，改为代码定位+最小修复+点击日志；保留XCUITest不运行，真机Ken验收。三项返修一起送固定审核，通过后立即仅设备编译打包build12；不部署后端、不写D1。
+- 歌词代码根因（静态定位，非运行复现）：`ApuMusic/ApuMusicApp.swift` 的 `LyricsCard.body` 原有 `.disabled(!lyrics.hasLyrics)`；播放歌词为空或尚未加载时，SwiftUI直接禁用外层Button，点击闭包不会执行，因此无法打开全屏页。最小修复移除此禁用，让空状态卡也可打开全屏页并保留“暂无歌词”内容；点击闭包用OSLog记一行，不记录曲名。祖先 `simultaneousGesture(DragGesture(minimumDistance:10))` 不是已证实根因，不改手势；matchedGeometryEffect也保持不变。保留XCUITest不运行，真机待Ken验证。数字source_id碰撞独立于入口。
 - 艺人设计增补：优先平台热门候选按原热序过滤原版/精确艺人身份/去重，少于10才读另一平台同艺人热门并同样过滤、跨平台去重补足；两平台不足才显示真实N。不得歌曲搜索凑数；平台分数不可跨平台混排。5位抽查：周杰伦/Taylor Swift/陈奕迅/邓紫棋/林俊杰。
 - 当前实现范围：后端艺人榜单仅查两个平台专用热门列表，主榜过滤/去重后不足10再查同名另一平台热门榜；严格精确艺人、原版元数据和歌曲标题去重，无搜索歌曲填充；次平台失败保留主榜并标记 incomplete。iOS 页面直接展示最多10首，真实不足10时提示数量，详情异常不回退通用歌曲搜索。
-- 歌词点按：只新增 XCUITest 入口复现用例；没有运行环境，尚未复现，根因未确认，未改歌词交互/手势。
+- 返修设计：版本号两处11→12；ArtistDetail兼容解码incomplete/warnings，统一notice/retry策略。非完整结果保留已取歌曲、显示暂未加载及重试按钮；0首也可重试，不把平台失败当穷尽。新增3条XCTest，不运行；旧测试不改断言。
 - 证据：后端测试先红日志`C:/Users/kenzh/hark_tasks/mhub-cloud/implementation-evidence/build12/hot-resilience-red.log`；定向11/11、全量120/120日志位于`.../implementation-evidence/build12/node-targeted.log`、`node-full.log`。5位歌手实际热门榜原始排名/过滤结果在`.../five-artists-hot-audit.md`及JSON。未连接生产/未写D1。
-- 当前尚未完成：固定审核、Actions仅打包、IPA和真机验收；无提交/合并/部署。打包前须核实选中的Actions workflow确为package-only。
+- 已提交iOS 1bd84a2、后端6e46190；固定初审27d66d2e不通过两项，正在三项合并返修。待固定复审、Actions仅打包、核IPA身份与真机验收；未合并/部署。打包前核实workflow确为package-only。
 
 ## 历史：歌词与艺人热门10首阶段0（Ken 2026-11-29 22:27）
 - 唯一交付：本线程`ios-lyrics-top10-phase0/COMPARISON.md`逐项Spotify指定规格/当前源码/最小改法对照，固定审核开发二仅文档审查，通过后交Lead呈Ken；Ken明确确认本轮表前不改产品或测试代码。旧build11交付不重做，旧15:16许可不覆盖此确认门。
