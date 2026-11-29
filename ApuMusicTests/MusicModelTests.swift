@@ -453,6 +453,41 @@ final class MusicModelTests: XCTestCase {
         XCTAssertTrue(track.canPlay)
     }
 
+    /// The reviewer's build10 finding: `add` replaced an existing file for every
+    /// caller. Only the explicit “重新下载” may do that; a first download, a
+    /// background completion and the repair pass must leave a healthy file alone.
+    func testDownloadStoreReplacesOnlyWhenExplicitlyAllowed() throws {
+        let track = Track(id: "test-download-guard", platform: "tencent", song: "Guard", singer: "T")
+        let dir = FileManager.default.temporaryDirectory
+        let first = dir.appendingPathComponent("guard-first.mp3")
+        let second = dir.appendingPathComponent("guard-second.mp3")
+        try Data([0x49, 0x44, 0x33, 0x04]).write(to: first)
+        try Data([0x49, 0x44, 0x33, 0x05]).write(to: second)
+        defer {
+            if let item = DownloadStore.tracks.first(where: { $0.track.id == track.id }) {
+                DownloadStore.remove(item)
+            }
+            try? FileManager.default.removeItem(at: first)
+            try? FileManager.default.removeItem(at: second)
+        }
+
+        try DownloadStore.add(track, file: first)
+        let saved = try XCTUnwrap(DownloadStore.localURL(for: track))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saved.path))
+
+        // A second landing without permission is refused and the old file stays.
+        XCTAssertThrowsError(try DownloadStore.add(track, file: second))
+        XCTAssertEqual(DownloadStore.localURL(for: track), saved)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saved.path))
+
+        // The explicit re-download path may replace the verified new file.
+        try DownloadStore.add(track, file: second, replaceExisting: true)
+        let replaced = try XCTUnwrap(DownloadStore.localURL(for: track))
+        XCTAssertNotEqual(replaced, saved)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: replaced.path))
+    }
+
     private func track(_ id: String) -> Track {
         Track(id: id, platform: "netease", song: id, singer: "Artist", playable: true)
     }

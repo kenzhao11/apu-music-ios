@@ -111,16 +111,24 @@ final class DownloadManager: ObservableObject {
     }
 
     func download(_ track: Track) {
-        start(track, force: false)
+        start(track, intent: .firstDownload)
     }
 
     /// Explicit "重新下载": the saved file is replaced only after the new copy
     /// is verified complete, exactly like a first download.
     func redownload(_ track: Track) {
-        start(track, force: true)
+        start(track, intent: .replaceExisting)
     }
 
-    private func start(_ track: Track, force: Bool) {
+    /// What the caller is allowed to do with a file that already exists.
+    private enum DownloadIntent: Equatable {
+        /// First download or repair: an existing file must survive untouched.
+        case firstDownload
+        /// The user chose “重新下载”: the verified new file may replace the old.
+        case replaceExisting
+    }
+
+    private func start(_ track: Track, intent: DownloadIntent) {
         guard track.canPlay else {
             errors[track.id] = "这首歌暂时无法播放。"
             alertMessage = "下载失败：这首歌暂时无法播放。"
@@ -129,6 +137,10 @@ final class DownloadManager: ObservableObject {
         // A queued or running transfer always wins; "重新下载" only replaces a
         // finished file. This keeps one job per track and one owner of its state.
         guard tasks[track.id] == nil else { return }
+        // A normal file is never replaced except by the explicit action. The
+        // repair pass removes its confirmed-invalid record first, so it is not
+        // blocked here and still cannot touch a healthy file.
+        if intent == .firstDownload, isDownloaded(track) { return }
 
         let state = states[track.id] ?? TrackDownload(id: track.id)
         state.progress = 0
@@ -158,7 +170,7 @@ final class DownloadManager: ObservableObject {
                 }
                 defer { try? FileManager.default.removeItem(at: local) }
                 try Task.checkCancellation()
-                try DownloadStore.add(track, file: local)
+                try DownloadStore.add(track, file: local, replaceExisting: intent == .replaceExisting)
                 state.progress = 1
                 state.downloaded = true
                 state.error = nil
@@ -202,6 +214,10 @@ final class DownloadManager: ObservableObject {
                 var lines: [String] = []
                 for (item, actual, expected) in broken {
                     DownloadStore.remove(item)
+                    // Drop the cached index entry before asking again, otherwise
+                    // the first-download guard would treat it as already saved.
+                    self.downloadedIDs.remove(item.track.id)
+                    self.states[item.track.id]?.downloaded = false
                     lines.append("\(item.track.song) — \(item.track.singer)（音频 \(Int(actual))s / 歌曲 \(Int(expected))s）")
                     self.download(item.track)
                 }

@@ -1011,6 +1011,18 @@ struct DownloadedTrack: Codable, Identifiable {
     var id: String { track.id }
 }
 
+enum DownloadStoreError: LocalizedError {
+    /// A download for a track that already has a saved file tried to land
+    /// without permission to replace it.
+    case alreadyDownloaded
+
+    var errorDescription: String? {
+        switch self {
+        case .alreadyDownloaded: return "这首歌已经下载过了"
+        }
+    }
+}
+
 enum DownloadStore {
     private static let key = "apu.downloaded.tracks"
     private static let lock = NSLock()
@@ -1038,13 +1050,26 @@ enum DownloadStore {
         guard let item = tracks.first(where: { $0.track.id == track.id }) else { return nil }
         return fileURL(item)
     }
-    static func add(_ track: Track, file: URL) throws {
-        let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("\(UUID().uuidString).\(file.pathExtension)")
-        try FileManager.default.copyItem(at: file, to: destination)
+    static func add(_ track: Track, file: URL, replaceExisting: Bool = false) throws {
+        // A file the user already has is never deleted or overwritten unless the
+        // caller explicitly asked to replace it (the “重新下载” action). A first
+        // download, a background-completion and the repair pass all pass
+        // replaceExisting = false, so a normal file survives them untouched.
         lock.lock()
         var updated = records
         let replaced = updated.filter { $0.track.id == track.id }
+        if !replaceExisting, !replaced.isEmpty {
+            lock.unlock()
+            throw DownloadStoreError.alreadyDownloaded
+        }
+        let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("\(UUID().uuidString).\(file.pathExtension)")
+        do {
+            try FileManager.default.copyItem(at: file, to: destination)
+        } catch {
+            lock.unlock()
+            throw error
+        }
         updated.removeAll { $0.track.id == track.id }
         updated.insert(DownloadedTrack(track: track, filename: destination.lastPathComponent), at: 0)
         records = updated

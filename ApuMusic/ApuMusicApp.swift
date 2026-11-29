@@ -302,6 +302,7 @@ struct SearchScreen: View {
     @State private var isLoading = false
     @State private var selectedGroup = "歌曲"
     @State private var cachedResults: [String: [Track]] = [:]
+    @State private var cachedArtists: [String: [ArtistSummary]] = [:]
     @State private var artists: [ArtistSummary] = []
     private var requestKey: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var groups: [SearchGroup] {
@@ -415,7 +416,11 @@ struct SearchScreen: View {
         defer { isLoading = false }
         if let cached = cachedResults[requestKey] {
             tracks = cached
+            // The artist list belongs to this query too: restoring the songs
+            // alone left the previous search's artists on screen.
+            artists = cachedArtists[requestKey] ?? []
             error = ""
+            if !groups.contains(where: { $0.title == selectedGroup }) { selectedGroup = groups.first?.title ?? "歌曲" }
             return
         }
         do {
@@ -427,6 +432,7 @@ struct SearchScreen: View {
             tracks = result
             artists = foundArtists
             cachedResults[requestKey] = result
+            cachedArtists[requestKey] = foundArtists
             error = tracks.isEmpty && foundArtists.isEmpty ? "没有找到歌曲" : ""
             if !groups.contains(where: { $0.title == selectedGroup }) { selectedGroup = groups.first?.title ?? "歌曲" }
         } catch {

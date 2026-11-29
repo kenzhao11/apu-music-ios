@@ -141,6 +141,12 @@
 - 导入：后端 resolve+match 已实现并测试；iOS 导入界面本轮补完（见下）。平台能力见 README/报告。
 - 版本号仍为 9，未构建、未部署、未跑 CI。
 
+## build10 第四轮（2026-11-29）审核开发二复审修正
+- 审核开发二对三提交（iOS `c1b19bb`、`8387a28`、`1777d17` + 后端 `7cb19da`）静态审核不通过，指出四项：音源解析器丢失试听标志、200响应未读Content-Length、重新下载可能覆盖健康文件、搜索命中歌曲缓存未恢复对应音乐人。
+- 后端新增 `tests/build10-review-fixes.test.mjs` 先红：Content-Length及Kugou/Joox/upstream preview传播相关用例失败；修正 `src/sources.js` 后该文件7/7绿，全量 `npm test` 114/114绿。仅本机Node测试，未部署。
+- iOS修正：搜索缓存增加独立 `cachedArtists` 并命中时一起恢复；`DownloadStore.add` 增加默认拒绝替换现存曲目的护栏，唯有明确菜单动作传 `replaceExisting:true` 才替换；普通首次下载与系统后台恢复路径不替换。新增 `testDownloadStoreReplacesOnlyWhenExplicitlyAllowed`。复审 `4229cd01-bad3-4832-8741-0dc99cfa38e3` 四项通过；审核实际重跑后端定向7/7。本轮独立重跑全量Node：114/114、0失败、0跳过（日志工作区 `build10-node-final.log`）。Swift/XCTest未执行。
+- 下一阶段：提交已审修正；版本升至0.1.0/build10；仅调整package-only产物名。合并main的提交使用 `[skip ci]`，避免触发带模拟器测试的 `ios-unsigned`，然后在main手动运行 `ios-package-only`（仅编译打包，不删改/禁用测试工作流）。后端仍未部署，未写D1；1022首修后真实统计和五平台匹配率尚缺，不宣称整体验收通过。
+
 ## build10 第三轮（2026-11-29）iOS 导入界面补完
 - 新增 `ApuMusic/PlaylistImport.swift`：`ImportedCollection`/`ImportedItem`/`ImportedCandidate`/`MatchedImportItem` 解码（id 兼容字符串与数字）、`PlaylistImporter.resolve`（GET `collections/resolve`，30s 超时，400 时把后端 detail 原样提示）、`PlaylistImporter.match`（POST `collections/match`，最多 60 首）、纯函数 `tracks(from:fallbackCover:)`（只取 `status=matched` 的第一候选、按 platform+id 去重、跳过无候选行）。
 - 音乐库 `+` 改为菜单：「新建歌单」保持原 alert，「导入歌单」打开 `PlaylistImportSheet`（粘贴链接 → 导入 → 显示“已导入 N 首，匹配 M/T 首 / K 首跳过 / 截断说明”，界面不显示任何来源平台）。
