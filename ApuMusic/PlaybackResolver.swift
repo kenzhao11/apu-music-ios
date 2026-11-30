@@ -74,7 +74,7 @@ enum PlaybackResolver {
             if task.status == "failed" { logger.error("playback prepare stage=failed task=\(task.id, privacy: .private) state=failed error_code=\(task.errorCode ?? "", privacy: .public) availability=\(task.unavailableStatus ?? "", privacy: .public)"); throw PlaybackError.unavailable("无法播放当前歌曲") }
             if forDownload ? task.status == "completed" : task.isReadyForNativePlayback { return task }
             let next = try await MusicAPI.playbackStatus(id: task.id, since: task.status).task
-            logger.info("playback prepare stage=poll task=\(next.id, privacy: .private) state=\(next.status, privacy: .public) availability=\(next.availabilityStatus ?? "", privacy: .public) timeout=\(next.timeout ?? false, privacy: .public)")
+            logger.info("playback prepare stage=poll task=\(next.id, privacy: .private) state=\(next.status, privacy: .public) availability=\(next.unavailableStatus ?? "", privacy: .public) timeout=\(next.timeout ?? false, privacy: .public)")
             if next.status == task.status { try await Task.sleep(for: .milliseconds(350)) }
             task = next
         }

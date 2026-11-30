@@ -166,8 +166,8 @@ enum MusicAPI {
         }
         do {
             let decoded = try JSONDecoder().decode(PlaybackStatusResponse.self, from: data)
-            let task = decoded.playback
-            logger.info("playbacks stage=\(stage, privacy: .public) task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) availability=\(task.availabilityStatus ?? "", privacy: .public) timeout=\(task.timeout ?? false, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
+            let task = decoded.task
+            logger.info("playbacks stage=\(stage, privacy: .public) task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) availability=\(task.unavailableStatus ?? "", privacy: .public) timeout=\(task.timeout ?? false, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
             return decoded
         } catch {
             let nsError = error as NSError
