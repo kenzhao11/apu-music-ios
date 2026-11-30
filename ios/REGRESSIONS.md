@@ -1,6 +1,9 @@
 # iOS 已修复问题
 
 ## build14 当前状态（2026-11-30）
+- 13:52交付核验：固定审核开发二ab99eab9通过d9f08fd日志模型成员最小修正（PlaybackStatusResponse.task、PlaybackTask.unavailableStatus）。首次仅打包run46361474358因三处成员引用编译失败；修后package-only run46361779309 completed/success，提交d9f08fd2db649669403f40bf6a88d239df9eb90b。IPA CRC通过，fr.kdns.kenmusic.apu / 0.1.0 / build14，3,046,659字节，SHA256 4782f319e7114bc9c9a9b92d57314003d878a925a81477245504fdce819caaff，未签名。artifact15350966546下载摘要与GitHub digest一致。仅设备Release编译，无XCTest/模拟器/云测。
+- Worker f5754b46已部署，版本46bdc7ff-120b-409d-a7c3-d9f66e012c43；部署日志无资产更新、未执行迁移或D1写入。13:44北京时间按App搜索→艺人详情链路保存完整原始响应，周杰伦/Taylor Swift/陈奕迅/邓紫棋/林俊杰均HTTP200、total=实际10、shortfall0、incomplete=false；十份search/detail原始文件SHA与请求记录一致。首次直取网易入口三份502仍保留，不算成功证据。证据在开发二2c65a5b2工作区build14-evidence/。
+- 队列原场景仍未定位或修复：缺Hark stall原始日志；仅增加安全诊断，未改超时。Hark当前不可达，木乃伊歌词/周杰伦艺人页/下一首队列真机均NOT RUN，需Lead安排验收；编译及Node通过不等同真机通过。
 - 12:20续办：Hark/Pinky 已证 build13 的卡片/全屏交互正常；限定不再改交互。`/lyrics`真实QQ《木乃伊》（腾讯曲目ID `003AUNYI3sbgoM`）响应words首行start=61590/end=63910，逐字范围亦毫秒；模型只对words解码除1000，plain LRC维持秒。新增真实上游首3行fixture XCTest，要求62秒index0、65秒index1，保留不运行；未做UI变更。
 - 热门新规则：未知原版标记可纳入；唯一/首署名合规，后续署名过滤；显式伴奏/纯音乐/DJ/翻唱/钢琴/Beat过滤；按跨源同曲最高热度录音室版优先，无非Live时允许Live；中文艺人QQ优先并以网易补足；搜索榜精确QQ艺人mid映射；页面初显5、“查看更多”最多10；incomplete依据shortfall，即便请求成功但不满10也true，提示准确条数。Node新增测试先红3/3，目标16/16、全量130/130，无skip；日志在后端`implementation-evidence/build14-artists-red.log`、`build14-targeted.log`、`build14-node-full.log`。当前为源码夹具，不是生产五人数据验证。
 - 播放队列诊断：iOS新增playbacks create/status请求HTTP状态、耗时、错误domain/code及任务状态日志；resolver记录create/等待/poll/失败/240s期限；AVPlayer记录item status、timeControl、30秒启动超时。Worker上游解析新增create/poll状态与时长、7秒resolver期限日志，无曲目/签名URL内容。源码边界现有App create timeout12s、Worker全请求budget12s、单平台解析最多7s、App启动等候30s；未能从当前可访问材料读取Hark关于郭静《心墙》/林俊杰《江南》/Bae《心墙》的实际stall原始日志，不能断言根因属后端或客户端，未改时限，待安装build14后看诊断日志确定。后端Node增量含create/poll/deadline诊断用例；定向17/17、全量131/131、skip0（本机日志），并已在基线原HEAD隔离跑出新增用例红3/3。XCTest未执行。
