@@ -1,6 +1,9 @@
 # iOS 已修复问题
 
 ## build13 当前验收状态（2026-11-30）
+- 11:25续核：package-only run46346543018已failure，仅拉失败日志，Player.swift:34日志autoclosure内lines.count缺显式self导致编译失败；仅修self.lines.count，待固定审核增量通过再新打包，未原样重跑。无IPA、无设备验证。
+- 周杰伦缺口定向补证：NetEase正确artist6452，/api/artist/6452返回50、more=true，带limit=100仍50；v3详情50条originCoverType为0×42/1×3/2×5。QQ正确歌手名称/ID已由热门响应确认，50候选全拒是未能证明原版（或署名顺位不符），前10热门逐一get_song_detail_yqq返回只有version字段，无显式原版/翻唱标记；version=0没有可靠定义不得当原版。现有指定热门链路无法补齐9首，非全平台穷尽。原始证据本线程build13-evidence/jay-gap/。
+- incomplete=false只表上游请求未中断，shortfall=9独立表不足；iOS topTracks.count<10分支明确提示真实N，不会冒称完整。保存线上原始响应隔离回放7项契约/源码检查通过（非Swift运行），无需改状态字段。
 - 固定审核开发二派单`2de645a2-8987-4849-b98e-28a6c899a9ce`通过，入口`262b6fb6-2701-454c-b3e4-0bf7ec5d952c`；iOS实现`084a0df`、后端测试`39b952a`/实现`ae579443`。QQ无可靠原版字段语义，保守拒绝；唯一/第一署名+可信原版才计，不再要求额外主唱证明。Live标题版本标签过滤，不误杀Long Live/Live Forever。
 - Node增量先红2/2失败，修后定向13/13、全量127/127，旧测试零跳过（保存日志，非Swift测试）。
 - 本轮仅Worker部署`6b72eb4a-f76a-445a-b4cb-fd675007b97e`成功；无资产更新、无迁移、无D1操作。已核`default.fetch→handleV1→artistTopSongs`及所有子函数不访问D1/写缓存，生产仅GET艺人详情`?limit=10`。

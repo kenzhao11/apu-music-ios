@@ -31,7 +31,7 @@ final class PlaybackLyrics: ObservableObject {
     func follow(position: Double) {
         let index = LyricTimeline.index(at: position, in: lines)
         let starts = lines.prefix(3).map { String(format: "%.2f", $0.start) }.joined(separator: ",")
-        Self.lyricsLogger.debug("follow position=\(position, privacy: .public) lines=\(lines.count, privacy: .public) starts=\(starts, privacy: .public) index=\(index, privacy: .public)")
+        Self.lyricsLogger.debug("follow position=\(position, privacy: .public) lines=\(self.lines.count, privacy: .public) starts=\(starts, privacy: .public) index=\(index, privacy: .public)")
         guard index != currentIndex else { return }
         currentIndex = index
     }
