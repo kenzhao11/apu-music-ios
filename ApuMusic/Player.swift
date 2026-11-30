@@ -26,8 +26,12 @@ final class PlaybackLyrics: ObservableObject {
     @Published var currentIndex = 0
     var hasLyrics: Bool { !lines.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    private static let lyricsLogger = Logger(subsystem: "ApuMusic", category: "lyrics")
+
     func follow(position: Double) {
         let index = LyricTimeline.index(at: position, in: lines)
+        let starts = lines.prefix(3).map { String(format: "%.2f", $0.start) }.joined(separator: ",")
+        Self.lyricsLogger.debug("follow position=\(position, privacy: .public) lines=\(lines.count, privacy: .public) starts=\(starts, privacy: .public) index=\(index, privacy: .public)")
         guard index != currentIndex else { return }
         currentIndex = index
     }
@@ -379,7 +383,7 @@ final class Player: ObservableObject {
     }
 
     private func observeTime(on engine: AVPlayer) {
-        tick = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self, weak engine] time in
+        tick = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self, weak engine] time in
             Task { @MainActor in
                 guard let self, let engine, self.engine === engine else { return }
                 let duration = engine.currentItem?.duration.seconds ?? 0
@@ -501,6 +505,8 @@ final class Player: ObservableObject {
                   let self, self.selection == selected else { return }
             self.lyrics.lines = decoded.timedLines
             self.lyrics.text = decoded.plain.flatMap { $0.isEmpty ? nil : $0 } ?? decoded.translation ?? ""
+            let starts = decoded.timedLines.prefix(3).map { String(format: "%.2f", $0.start) }.joined(separator: ",")
+            Self.logger.debug("Lyrics loaded timedLines=\(decoded.timedLines.count, privacy: .public) starts=\(starts, privacy: .public)")
             self.lyrics.follow(position: self.progress.timing.position)
         }
     }

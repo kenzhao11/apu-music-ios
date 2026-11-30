@@ -39,9 +39,9 @@ struct MusicShell: View {
         VStack(spacing: 0) {
             Group {
                 switch selectedTab {
-                case 0: HomeScreen(openPlayer: { playerPresented = true })
-                case 1: HomeScreen(openPlayer: { playerPresented = true })
-                case 2: SearchScreen(openPlayer: { playerPresented = true }, onCancel: { selectedTab = 0 })
+                case 0: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { selectedTab = 2 })
+                case 1: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { selectedTab = 2 })
+                case 2: SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { selectedTab = 0 })
                 default: LibraryScreen(openPlayer: { playerPresented = true })
                 }
             }
@@ -162,6 +162,7 @@ struct DownloadAlerts: View {
 
 struct HomeScreen: View {
     var openPlayer: () -> Void
+    var openSearch: () -> Void = {}
     @State private var tracks: [Track] = []
     @State private var playlists: [PlaylistSummary] = []
     @State private var error = ""
@@ -257,9 +258,7 @@ struct HomeScreen: View {
                     // This page pushes SearchScreen; it must not open a second
                     // NavigationStack inside a pushed view, or the search bar
                     // never reaches the visible navigation bar.
-                    NavigationLink {
-                        SearchScreen(openPlayer: openPlayer, embedsNavigationStack: false, focusOnOpen: true, closeOnCancel: true)
-                    } label: { Image(systemName: "magnifyingglass") }
+                    Button(action: openSearch) { Image(systemName: "magnifyingglass") }
                         .accessibilityLabel("搜索音乐")
                         .accessibilityIdentifier("搜索音乐")
                 }
@@ -424,8 +423,9 @@ struct SearchScreen: View {
         do {
             async let songs = MusicAPI.searchTracks(requestKey)
             async let artistList = MusicAPI.searchArtists(requestKey)
-            let result = TrackDeduplicator.merge(try await songs)
+            let merged = TrackDeduplicator.merge(try await songs)
             let foundArtists = (try? await artistList) ?? []
+            let result = SearchRanking.preferOriginal(merged, query: requestKey, artist: Build11Policy.bestArtist(in: foundArtists, query: requestKey)?.name)
             guard !Task.isCancelled else { return }
             tracks = result
             artists = foundArtists
@@ -826,7 +826,6 @@ private extension View {
 }
 
 struct NowPlayingScreen: View {
-    @Namespace private var lyricsTransition
     private let logger = Logger(subsystem: "ApuMusic", category: "lyrics")
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadManager
@@ -912,8 +911,6 @@ struct NowPlayingScreen: View {
                         logger.debug("Lyrics preview tapped; opening full-screen lyrics")
                         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = true }
                     }
-                    .matchedGeometryEffect(id: "lyrics-card", in: lyricsTransition, isSource: true)
-                    .opacity(showingFullLyrics ? 0 : 1)
                     .playerExclusionZone()
                     HStack {
                         Spacer()
@@ -939,15 +936,11 @@ struct NowPlayingScreen: View {
         .coordinateSpace(name: "player")
         .onPreferenceChange(PlayerExclusionFramesKey.self) { exclusionFrames = $0 }
         .simultaneousGesture(pageSwipe)
-        .overlay {
-            if showingFullLyrics {
-                LyricsScreen(lyrics: player.lyrics, transition: lyricsTransition, backgroundColor: lyricsColor) {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = false }
-                }
-                .environmentObject(player)
-                .accessibilityIdentifier("全屏歌词")
-                .zIndex(2)
+        .fullScreenCover(isPresented: $showingFullLyrics) {
+            LyricsScreen(lyrics: player.lyrics, backgroundColor: lyricsColor) {
+                showingFullLyrics = false
             }
+            .environmentObject(player)
         }
         .task(id: player.current?.id) {
             lyricsColor = .darkGray
@@ -1174,30 +1167,10 @@ struct LyricsCard: View {
 struct LyricsPreview: View {
     @ObservedObject var lyrics: PlaybackLyrics
     var backgroundColor: Color
-    var hasLyrics: Bool { !lyrics.lines.isEmpty || !lyrics.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    private var window: [Int] {
-        guard !lyrics.lines.isEmpty else { return [] }
-        let start = max(0, lyrics.currentIndex - 1)
-        return Array(start..<min(lyrics.lines.count, start + 3))
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            if lyrics.lines.isEmpty {
-                Text(lyrics.text.isEmpty ? "暂无歌词" : lyrics.text)
-                    .font(.system(size: 14)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                ForEach(window, id: \.self) { index in
-                    Text(lyrics.lines[index].text.isEmpty ? "♪" : lyrics.lines[index].text)
-                        .font(.system(size: index == lyrics.currentIndex ? 16 : 13,
-                                     weight: index == lyrics.currentIndex ? .semibold : .regular))
-                        .foregroundStyle(index == lyrics.currentIndex ? Color.white : Color(white: 0.62))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
+            PlayingLyrics(lyrics: lyrics, height: 120)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -1210,7 +1183,6 @@ struct LyricsPreview: View {
 
 struct LyricsScreen: View {
     @ObservedObject var lyrics: PlaybackLyrics
-    var transition: Namespace.ID
     var backgroundColor: UIColor
     var onClose: () -> Void
     @EnvironmentObject private var player: Player
@@ -1245,13 +1217,14 @@ struct LyricsScreen: View {
                         PlayingLyrics(lyrics: lyrics, height: nil)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
                     if value.translation.height > 100 { onClose() }
                 })
                 LyricsControlBar()
             }
         }
-        .matchedGeometryEffect(id: "lyrics-card", in: transition, isSource: false)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("全屏歌词")
     }
 }

@@ -434,6 +434,24 @@ struct PlaybackCandidate: Codable, Hashable {
     }
 }
 
+enum SearchRanking {
+    static func preferOriginal(_ tracks: [Track], query: String, artist: String? = nil) -> [Track] {
+        let normalizedQuery = TrackText.normalized(query)
+        let normalizedArtist = TrackText.normalized(artist ?? "")
+        return tracks.enumerated().sorted { lhs, rhs in
+            let leftArtist = !normalizedArtist.isEmpty && TrackText.normalized(lhs.element.singer) == normalizedArtist
+            let rightArtist = !normalizedArtist.isEmpty && TrackText.normalized(rhs.element.singer) == normalizedArtist
+            let leftTitle = TrackText.normalized(lhs.element.song)
+            let rightTitle = TrackText.normalized(rhs.element.song)
+            let leftExact = leftTitle == normalizedQuery
+            let rightExact = rightTitle == normalizedQuery
+            if leftArtist != rightArtist { return leftArtist }
+            if leftExact != rightExact { return leftExact }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+}
+
 enum TrackDeduplicator {
     static func merge(_ tracks: [Track]) -> [Track] {
         var result: [Track] = []

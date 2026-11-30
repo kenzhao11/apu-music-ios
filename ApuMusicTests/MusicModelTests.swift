@@ -339,6 +339,29 @@ final class MusicModelTests: XCTestCase {
         XCTAssertEqual(lyrics.timedLines[0].end, 12.48, accuracy: 0.001)
     }
 
+    func testHeartWallLRCAtTwentyThreeSecondsSelectsLineAt2260() throws {
+        let plain = """
+        [00:00.30]一个人眺望碧海和蓝天
+        [00:07.54]在心里面那抹灰就淡一些
+        [00:15.00]海豚从眼前飞越
+        [00:22.60]好时光都该被宝贝
+        """
+        let json = try JSONSerialization.data(withJSONObject: ["available": true, "plain": plain])
+        let lyrics = try JSONDecoder().decode(Lyrics.self, from: json)
+        XCTAssertEqual(lyrics.timedLines.count, 4)
+        XCTAssertEqual(lyrics.timedLines[3].text, "好时光都该被宝贝")
+        XCTAssertEqual(LyricTimeline.index(at: 23, in: lyrics.timedLines), 3)
+    }
+
+    func testSearchRankingPutsExactOriginalCreditAheadOfCovers() {
+        let tracks = [
+            Track(id: "1", platform: "netease", song: "心墙 Beat", singer: "翻唱歌手"),
+            Track(id: "2", platform: "netease", song: "心墙", singer: "林俊杰"),
+            Track(id: "3", platform: "tencent", song: "心墙", singer: "其他歌手"),
+        ]
+        XCTAssertEqual(SearchRanking.preferOriginal(tracks, query: "心墙", artist: "林俊杰").first?.id, "2")
+    }
+
     func testArtistGroupListsNamesAndFiltersOnlyCreditedSongs() throws {
         let tracks = [
             Track(id: "1", platform: "tencent", song: "晴天", singer: "周杰伦"),
