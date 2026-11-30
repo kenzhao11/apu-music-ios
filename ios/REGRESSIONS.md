@@ -1,6 +1,14 @@
 # iOS 已修复问题
 
+## build14 当前状态（2026-11-30）
+- 12:20续办：Hark/Pinky 已证 build13 的卡片/全屏交互正常；限定不再改交互。`/lyrics`真实QQ《木乃伊》（腾讯曲目ID `003AUNYI3sbgoM`）响应words首行start=61590/end=63910，逐字范围亦毫秒；模型只对words解码除1000，plain LRC维持秒。新增真实上游首3行fixture XCTest，要求62秒index0、65秒index1，保留不运行；未做UI变更。
+- 热门新规则：未知原版标记可纳入；唯一/首署名合规，后续署名过滤；显式伴奏/纯音乐/DJ/翻唱/钢琴/Beat过滤；按跨源同曲最高热度录音室版优先，无非Live时允许Live；中文艺人QQ优先并以网易补足；搜索榜精确QQ艺人mid映射；页面初显5、“查看更多”最多10；incomplete依据shortfall，即便请求成功但不满10也true，提示准确条数。Node新增测试先红3/3，目标16/16、全量130/130，无skip；日志在后端`implementation-evidence/build14-artists-red.log`、`build14-targeted.log`、`build14-node-full.log`。当前为源码夹具，不是生产五人数据验证。
+- 播放队列诊断：iOS新增playbacks create/status请求HTTP状态、耗时、错误domain/code及任务状态日志；resolver记录create/等待/poll/失败/240s期限；AVPlayer记录item status、timeControl、30秒启动超时。Worker上游解析新增create/poll状态与时长、7秒resolver期限日志，无曲目/签名URL内容。源码边界现有App create timeout12s、Worker全请求budget12s、单平台解析最多7s、App启动等候30s；未能从当前可访问材料读取Hark关于郭静《心墙》/林俊杰《江南》/Bae《心墙》的实际stall原始日志，不能断言根因属后端或客户端，未改时限，待安装build14后看诊断日志确定。后端Node增量含create/poll/deadline诊断用例；定向17/17、全量131/131、skip0（本机日志），并已在基线原HEAD隔离跑出新增用例红3/3。XCTest未执行。
+- Playback诊断复审返修：`src/sources.js` poll日志明确分开HTTP `status` 与白名单解析任务 `task_status`；音频校验失败只记白名单`error_category/error_code`及可解析HTTP状态，不再写底层原始`detail`（可能含签名地址）。新增超时/HTTP409测试先红3/3，返修后定向3/3绿；Node全量先前131/131，此轮日志安全修复后133/133，skip0。证据`implementation-evidence/build14-diagnostics-review-red.log`、`build14-diagnostics-review-green.log`、`build14-node-full-review.log`。仍未取得Hark现场stall原始日志，根因未定；未改超时。固定审核开发二复审007ba881另指出resolver-start/截止日志的state仍直出上游current.status；本轮两处统一调用diagnosticTaskStatus(current.playback)，仅固定枚举或unknown。新增字符串URL/非字符串状态夹具先红2/2；修后定向5/5、Node全量135/135、skip0；音频截止场景也断言未知状态不泄漏。证据build14-status-review-red.log、build14-status-review-green.log、build14-node-full-status-review.log。固定审核开发二cecd299f增量复审通过（两处白名单化），与54cfa343已通过的歌词/艺人/版本静态范围及后续修复合并收口；未改时限。
+- 包配置统一build14，仍仅设备Release/package-only workflow，无XCTest/模拟器步骤。三项已送固定审核并按两轮日志增量意见返修，最后增量cecd299f已通过；进入已授权Worker部署、生产五人查询与仅设备打包（这些步骤尚未完成）；Hark当前不可达，后续交Lead安排Pinky验《木乃伊》歌词、周杰伦艺人页、下一首队列。
+
 ## build13 当前验收状态（2026-11-30）
+- 11:43增量：固定审核8c7cef4f通过c629bc7显式self编译修复。新package-only run46347872122成功，HEAD c629bc7355f47b1103a3d39409ee2c6e28a290b7；IPA CRC PASS，fr.kdns.kenmusic.apu / 0.1.0 / build13，3,035,296字节，SHA256 f31fe97d468fdccd5e9beddc2de6480591345453507ea78fdda75e8c3c267f6b，未签名；副本在共享工作区同哈希。未跑XCTest/模拟器/云测。周杰伦1/10及四项设备NOT RUN不变。
 - 11:25续核：package-only run46346543018已failure，仅拉失败日志，Player.swift:34日志autoclosure内lines.count缺显式self导致编译失败；仅修self.lines.count，待固定审核增量通过再新打包，未原样重跑。无IPA、无设备验证。
 - 周杰伦缺口定向补证：NetEase正确artist6452，/api/artist/6452返回50、more=true，带limit=100仍50；v3详情50条originCoverType为0×42/1×3/2×5。QQ正确歌手名称/ID已由热门响应确认，50候选全拒是未能证明原版（或署名顺位不符），前10热门逐一get_song_detail_yqq返回只有version字段，无显式原版/翻唱标记；version=0没有可靠定义不得当原版。现有指定热门链路无法补齐9首，非全平台穷尽。原始证据本线程build13-evidence/jay-gap/。
 - incomplete=false只表上游请求未中断，shortfall=9独立表不足；iOS topTracks.count<10分支明确提示真实N，不会冒称完整。保存线上原始响应隔离回放7项契约/源码检查通过（非Swift运行），无需改状态字段。

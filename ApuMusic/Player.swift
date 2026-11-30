@@ -184,10 +184,12 @@ final class Player: ObservableObject {
                 }
                 guard !Task.isCancelled, self.selection == selected else { return }
                 self.activePlaybackTaskID = prepared.task.id
+                Self.logger.info("playback queue stage=install task=\(prepared.task.id, privacy: .private) state=\(prepared.task.status, privacy: .public)")
                 self.install(prepared)
             } catch {
                 guard !Task.isCancelled, self.selection == selected else { return }
-                Self.logger.error("Playback preparation failed: \(String(reflecting: error as NSError), privacy: .private)")
+                let nsError = error as NSError
+                Self.logger.error("Playback preparation failed stage=prepare domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)")
                 self.reportPlaybackFailure(error)
             }
         }
@@ -224,9 +226,11 @@ final class Player: ObservableObject {
         startedPlaying = false
         completenessVerified = false
 
+        Self.logger.info("playback queue stage=item-created duration=\(item.asset.duration.seconds, privacy: .public)")
         itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, self.engine?.currentItem === item else { return }
+                Self.logger.info("playback queue stage=item-status status=\(item.status.rawValue, privacy: .public) error_domain=\(item.error.map { ($0 as NSError).domain } ?? "", privacy: .public) error_code=\(item.error.map { ($0 as NSError).code } ?? 0, privacy: .public)")
                 if item.status == .failed {
                     self.handleItemFailure(item, error: item.error)
                 } else if item.status == .readyToPlay {
@@ -238,6 +242,7 @@ final class Player: ObservableObject {
             Task { @MainActor in
                 guard let self, self.engine === engine else { return }
                 let playing = engine.timeControlStatus == .playing
+                Self.logger.info("playback queue stage=time-control status=\(engine.timeControlStatus.rawValue, privacy: .public) reason=\(String(describing: engine.reasonForWaitingToPlay), privacy: .public)")
                 if playing {
                     if !self.startedPlaying {
                         self.consecutiveFailures = 0
@@ -276,6 +281,7 @@ final class Player: ObservableObject {
         startupTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(30))
             guard !Task.isCancelled, let self, self.wantsPlayback, !self.startedPlaying else { return }
+            Self.logger.error("playback queue stage=startup-deadline seconds=30")
             self.handleItemFailure(item, error: PlaybackError.unavailable("读取音频超时。"))
         }
     }

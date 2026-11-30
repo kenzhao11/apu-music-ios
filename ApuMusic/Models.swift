@@ -1,7 +1,9 @@
 import Foundation
+import OSLog
 import SwiftUI
 
 enum MusicAPI {
+    private static let logger = Logger(subsystem: "ApuMusic", category: "playbacks")
     static let base: URL = {
         let environment = ProcessInfo.processInfo.environment
         if environment["UITEST_MODE"] == "1" || ProcessInfo.processInfo.arguments.contains("-ui-testing") {
@@ -64,7 +66,7 @@ enum MusicAPI {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         request.httpShouldHandleCookies = true
-        return try await playbackResponse(for: request)
+        return try await playbackResponse(for: request, stage: "create")
     }
 
     static func trackDetail(platform: String, id: String) async throws -> Track {
@@ -126,14 +128,17 @@ enum MusicAPI {
         }
         components.queryItems = [.init(name: "since", value: since), .init(name: "wait_ms", value: "8000")]
         guard let url = components.url else { throw URLError(.badURL) }
-        return try await playbackResponse(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+        return try await playbackResponse(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20), stage: "status")
     }
 
-    private static func playbackResponse(for request: URLRequest) async throws -> PlaybackStatusResponse {
+    private static func playbackResponse(for request: URLRequest, stage: String) async throws -> PlaybackStatusResponse {
+        let started = Date()
         var result: (Data, URLResponse)?
         for attempt in 0...1 {
             do {
                 let response = try await URLSession.shared.data(for: request)
+                let status = (response.1 as? HTTPURLResponse)?.statusCode ?? -1
+                logger.info("playbacks stage=\(stage, privacy: .public) attempt=\(attempt + 1, privacy: .public) status=\(status, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
                 if let http = response.1 as? HTTPURLResponse,
                    [408, 429, 500, 502, 503, 504].contains(http.statusCode) {
                     throw URLError(.badServerResponse)
@@ -141,6 +146,8 @@ enum MusicAPI {
                 result = response
                 break
             } catch {
+                let nsError = error as NSError
+                logger.error("playbacks stage=\(stage, privacy: .public) attempt=\(attempt + 1, privacy: .public) error_domain=\(nsError.domain, privacy: .public) error_code=\(nsError.code, privacy: .public)")
                 guard attempt == 0, PlaybackFailure.isNetwork(error) else { throw error }
                 try await Task.sleep(for: .milliseconds(350))
             }
@@ -158,8 +165,13 @@ enum MusicAPI {
                 URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: payload?.detail ?? payload?.error ?? ""])))
         }
         do {
-            return try JSONDecoder().decode(PlaybackStatusResponse.self, from: data)
+            let decoded = try JSONDecoder().decode(PlaybackStatusResponse.self, from: data)
+            let task = decoded.playback
+            logger.info("playbacks stage=\(stage, privacy: .public) task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) availability=\(task.availabilityStatus ?? "", privacy: .public) timeout=\(task.timeout ?? false, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
+            return decoded
         } catch {
+            let nsError = error as NSError
+            logger.error("playbacks stage=\(stage, privacy: .public) decode_error_domain=\(nsError.domain, privacy: .public) decode_error_code=\(nsError.code, privacy: .public)")
             throw PlaybackError.unavailable("服务器返回的播放信息无法读取。")
         }
     }
@@ -590,9 +602,9 @@ struct ArtistDetail: Decodable {
 
     var needsHotListRetry: Bool { incomplete == true || !(warnings ?? []).isEmpty }
     var hotListNotice: String {
-        if needsHotListRetry { return "部分热门歌曲暂未加载，已显示 \(tracks.count) 首，可重试。" }
-        if tracks.isEmpty { return "没有找到符合条件的原版热门歌曲" }
-        return "仅找到 \(tracks.count) 首符合条件的原版热门歌曲"
+        if needsHotListRetry { return "热门歌曲列表未完整，当前显示 \(tracks.count) 首，可重试。" }
+        if tracks.isEmpty { return "没有找到符合条件的热门歌曲" }
+        return "仅找到 \(tracks.count) 首符合条件的热门歌曲"
     }
     var hotListErrorNotice: String { "艺人热门歌曲暂时无法加载，已显示 \(tracks.count) 首，可重试。" }
 }
@@ -925,6 +937,8 @@ enum LyricTimeline {
     }
 }
 
+// `/api/v1/lyrics` `words` timings (`start`, `end`, and each word tuple) are milliseconds.
+// `plain` LRC timestamps are parsed separately below and are already seconds.
 struct LyricLine: Decodable {
     var start: Double
     var end: Double
@@ -939,8 +953,8 @@ struct LyricLine: Decodable {
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        start = try values.decode(Double.self, forKey: .start)
-        end = try values.decode(Double.self, forKey: .end)
+        start = try values.decode(Double.self, forKey: .start) / 1000
+        end = try values.decode(Double.self, forKey: .end) / 1000
         if let timedWords = try? values.decode([LyricWord].self, forKey: .words) {
             words = timedWords
         } else {
@@ -957,8 +971,8 @@ struct LyricWord: Decodable {
     var text: String
     init(from decoder: Decoder) throws {
         var container = try decoder.unkeyedContainer()
-        start = try container.decode(Double.self)
-        end = try container.decode(Double.self)
+        start = try container.decode(Double.self) / 1000
+        end = try container.decode(Double.self) / 1000
         text = try container.decode(String.self)
     }
 

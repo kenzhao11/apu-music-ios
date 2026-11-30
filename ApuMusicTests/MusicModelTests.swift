@@ -322,12 +322,25 @@ final class MusicModelTests: XCTestCase {
         XCTAssertEqual(queue.index, 2)
     }
 
-    func testTimedLyricWordsDecodeAndFollowTimestamp() throws {
-        let json = Data(#"{"available":true,"plain":"hello","words":[{"start":1,"end":2,"words":[[1,1.4,"Hel"],[1.4,2,"lo"]]}]}"#.utf8)
+    func testTimedLyricWordsDecodeMillisecondsAndFollowTimestamp() throws {
+        let json = Data(#"{"available":true,"plain":"hello","words":[{"start":1000,"end":2000,"words":[[1000,1400,"Hel"],[1400,2000,"lo"]]}]}"#.utf8)
         let lyrics = try JSONDecoder().decode(Lyrics.self, from: json)
 
         XCTAssertEqual(lyrics.timedLines.first?.text, "Hello")
+        XCTAssertEqual(try XCTUnwrap(lyrics.timedLines.first?.start), 1, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(lyrics.timedLines.first?.words.first?.end), 1.4, accuracy: 0.001)
         XCTAssertTrue(lyrics.available)
+    }
+
+    func testMummyTencentMillisecondWordsDecodeToSecondsAndFollowAtSixtyTwoAndSixtyFive() throws {
+        // Captured upstream words shape, shortened to the first 3 real lines; all timestamps remain raw milliseconds.
+        let base64 = "eyJhdmFpbGFibGUiOnRydWUsInBsYXRmb3JtIjoidGVuY2VudCIsInRyYWNrX2lkIjoiMDAzQVVOWUkzc2Jnb00iLCJ3b3JkcyI6W3sic3RhcnQiOjYxNTkwLCJlbmQiOjYzOTEwLCJ3b3JkcyI6W1s2MTU5MCw2MTgxMCwi5L2gIl0sWzYxODEwLDYyMDAwLCLor7QiXSxbNjIwMDAsNjIyNDAsIuimgSJdLFs2MjI0MCw2MjMyMCwi5oiRIl0sWzYyNDAwLDYyOTUwLCLmrbsiXSxbNjI5NTAsNjMxODAsIuS6hiJdLFs2MzE4MCw2MzM3MCwi6L+ZIl0sWzYzMzcwLDYzNTUwLCLpopciXSxbNjM1NTAsNjM5MTAsIuW/gyJdXX0seyJzdGFydCI6NjQ3ODAsImVuZCI6NjczNzAsIndvcmRzIjpbWzY0NzgwLDY1MDUwLCLmnIAiXSxbNjUwNTAsNjUyMzAsIuWlvSJdLFs2NTIzMCw2NTQ2MCwi5rC4Il0sWzY1NDYwLDY1NTYwLCLov5wiXSxbNjU2NjAsNjYyNzAsIuWtmCJdLFs2NjI3MCw2NjUwMCwi5pS+Il0sWzY2NTAwLDY2NjgwLCLlnKgiXSxbNjY2ODAsNjY5NjAsIuWfgyJdLFs2Njk2MCw2NzM3MCwi5Y+KIl1dfSx7InN0YXJ0Ijo2ODQ3MCwiZW5kIjo3MDg1MCwid29yZHMiOltbNjg0NzAsNjg2MjAsIuWDjyJdLFs2ODYyMCw2ODgxMCwi5pyoIl0sWzY4ODEwLDY4OTcwLCLkuYMiXSxbNjg5NzAsNjkwOTUsIuS8iiJdLFs2OTIyMCw2OTc5MCwi5L+dIl0sWzY5NzkwLDcwMDAwLCLmjIEiXSxbNzAwMDAsNzAyMDAsIuedgCJdLFs3MDIwMCw3MDQ0MCwi56WeIl0sWzcwNDQwLDcwODUwLCLnp5giXV19XX0="
+        let json = try XCTUnwrap(Data(base64Encoded: base64))
+        let lyrics = try JSONDecoder().decode(Lyrics.self, from: json)
+        XCTAssertEqual(lyrics.timedLines[0].start, 61.59, accuracy: 0.001)
+        XCTAssertEqual(lyrics.timedLines[0].words[0].start, 61.59, accuracy: 0.001)
+        XCTAssertEqual(LyricTimeline.index(at: 62, in: lyrics.timedLines), 0)
+        XCTAssertEqual(LyricTimeline.index(at: 65, in: lyrics.timedLines), 1)
     }
 
     func testLRCPlainTextProducesTimestampedScrollingLines() throws {

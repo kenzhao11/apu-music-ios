@@ -473,6 +473,7 @@ struct ArtistScreen: View {
     @State private var isLoading = true
     @State private var message = ""
     @State private var hotListIncomplete = false
+    @State private var showAllHotTracks = false
     @State private var headerY: CGFloat = 0
     init(name: String, platform: String = "", id: String = "", openPlayer: @escaping () -> Void, initialCover: String? = nil) {
         self.name = name
@@ -483,6 +484,7 @@ struct ArtistScreen: View {
     }
     private var artistName: String { displayName.isEmpty ? name : displayName }
     private var topTracks: [Track] { Array(tracks.prefix(10)) }
+    private var visibleHotTracks: [Track] { Array(topTracks.prefix(showAllHotTracks ? 10 : 5)) }
     private var headerOpacity: Double { Double(max(0, min(1, 1 + headerY / 260))) }
 
     var body: some View {
@@ -525,7 +527,7 @@ struct ArtistScreen: View {
                             }
                         }.padding(.vertical, 16)
                     } else {
-                        ForEach(Array(topTracks.enumerated()), id: \.element.id) { index, track in
+                        ForEach(Array(visibleHotTracks.enumerated()), id: \.element.id) { index, track in
                             Button {
                                 guard track.canPlay else { player.markUnavailable(track); return }
                                 player.setQueue(topTracks, start: track); openPlayer()
@@ -538,6 +540,11 @@ struct ArtistScreen: View {
                                 }.frame(height: 60).contentShape(Rectangle())
                             }.buttonStyle(.plain).opacity(track.canPlay ? 1 : 0.45)
                         }
+                        if topTracks.count > 5 {
+                            Button(showAllHotTracks ? "收起" : "查看更多") { showAllHotTracks.toggle() }
+                                .font(.system(size: 14, weight: .medium)).padding(.vertical, 8)
+                                .accessibilityIdentifier("查看更多热门歌曲")
+                        }
                         if hotListIncomplete {
                             HStack {
                                 Text("部分热门歌曲暂未加载，已显示 \(topTracks.count) 首，可重试。")
@@ -548,7 +555,7 @@ struct ArtistScreen: View {
                                     .accessibilityIdentifier("重试艺人热门")
                             }.padding(.vertical, 8)
                         } else if topTracks.count < 10 {
-                            Text("仅找到 \(topTracks.count) 首符合条件的原版热门歌曲")
+                            Text("仅找到 \(topTracks.count) 首符合条件的热门歌曲")
                                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.vertical, 8)
                         }
                     }
