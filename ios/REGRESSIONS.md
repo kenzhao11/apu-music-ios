@@ -3,7 +3,7 @@
 ## build15 问题23（播放超时对齐后端 20s）
 - 现象：后端问题22已把单次播放预算改成 20 秒且冷门歌会并行换源，POST /playbacks 同步等解析完才返回；iOS create 仍是 12 秒 timeoutInterval，换源慢时 App 先超时。
 - 修复：Models.swift createPlayback 改 30 秒（状态轮询保持 20 秒）；Player 等待超过 5 秒且仍在「正在准备音频…」时改为「正在换音源…」；新增 `PlaybackTimeout23Tests`（URLProtocol 延迟 18 秒模拟后端换源，断言成功且 timeoutInterval=30）。
-- 状态：本机 Windows 无 Xcode，XCTest 未运行（沿 build14 package-only 先例）；待审核开发通过后按 package-only 流程打 build15 并以打包编译验证，测试执行待 Mac/模拟器环境补跑。
+- 状态：本机 Windows 无 Xcode，XCTest 未运行（沿 build14 package-only 先例）；审核开发复审通过后按 package-only 流程打 build15：run 48498614274 completed/success（headSha 精确匹配 2d8f0d4），`ApuMusic-0.1.0-build15-unsigned.ipa` 3,047,473 字节，SHA256=`ca70577f715bb4a9689bf277854907d3ad6ae7170305020363906fda621e9adb`，CRC 通过，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / build15，未签名。仅设备 Release 编译验证，XCTest/真机验收待 Mac/模拟器与设备环境补跑。未合 main。
 
 ## build14 当前状态（2026-11-30）
 - 13:52交付核验：固定审核开发二ab99eab9通过d9f08fd日志模型成员最小修正（PlaybackStatusResponse.task、PlaybackTask.unavailableStatus）。首次仅打包run46361474358因三处成员引用编译失败；修后package-only run46361779309 completed/success，提交d9f08fd2db649669403f40bf6a88d239df9eb90b。IPA CRC通过，fr.kdns.kenmusic.apu / 0.1.0 / build14，3,046,659字节，SHA256 4782f319e7114bc9c9a9b92d57314003d878a925a81477245504fdce819caaff，未签名。artifact15350966546下载摘要与GitHub digest一致。仅设备Release编译，无XCTest/模拟器/云测。
