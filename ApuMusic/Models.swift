@@ -15,6 +15,8 @@ enum MusicAPI {
         return URL(string: "https://kenmusic.kdns.fr/api/v1")!
     }()
 
+    static var playbackSession: URLSession = .shared
+
     static func endpoint(_ path: String) throws -> URL {
         let root = URL(string: base.absoluteString.hasSuffix("/") ? base.absoluteString : base.absoluteString + "/")!
         guard let url = URL(string: path, relativeTo: root)?.absoluteURL,
@@ -61,12 +63,12 @@ enum MusicAPI {
     }
 
     static func createPlayback(_ body: PlaybackRequest) async throws -> PlaybackStatusResponse {
-        var request = URLRequest(url: try endpoint("playbacks"), timeoutInterval: 12)
+        var request = URLRequest(url: try endpoint("playbacks"), timeoutInterval: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         request.httpShouldHandleCookies = true
-        return try await playbackResponse(for: request, stage: "create")
+        return try await playbackResponse(for: request, stage: "create", session: playbackSession)
     }
 
     static func trackDetail(platform: String, id: String) async throws -> Track {
@@ -131,12 +133,12 @@ enum MusicAPI {
         return try await playbackResponse(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20), stage: "status")
     }
 
-    private static func playbackResponse(for request: URLRequest, stage: String) async throws -> PlaybackStatusResponse {
+    private static func playbackResponse(for request: URLRequest, stage: String, session: URLSession = .shared) async throws -> PlaybackStatusResponse {
         let started = Date()
         var result: (Data, URLResponse)?
         for attempt in 0...1 {
             do {
-                let response = try await URLSession.shared.data(for: request)
+                let response = try await session.data(for: request)
                 let status = (response.1 as? HTTPURLResponse)?.statusCode ?? -1
                 logger.info("playbacks stage=\(stage, privacy: .public) attempt=\(attempt + 1, privacy: .public) status=\(status, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
                 if let http = response.1 as? HTTPURLResponse,

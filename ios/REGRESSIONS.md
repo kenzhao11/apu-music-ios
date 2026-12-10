@@ -1,5 +1,10 @@
 # iOS 已修复问题
 
+## build15 问题23（播放超时对齐后端 20s）
+- 现象：后端问题22已把单次播放预算改成 20 秒且冷门歌会并行换源，POST /playbacks 同步等解析完才返回；iOS create 仍是 12 秒 timeoutInterval，换源慢时 App 先超时。
+- 修复：Models.swift createPlayback 改 30 秒（状态轮询保持 20 秒）；Player 等待超过 5 秒且仍在「正在准备音频…」时改为「正在换音源…」；新增 `PlaybackTimeout23Tests`（URLProtocol 延迟 18 秒模拟后端换源，断言成功且 timeoutInterval=30）。
+- 状态：本机 Windows 无 Xcode，XCTest 未运行（沿 build14 package-only 先例）；待审核开发通过后按 package-only 流程打 build15 并以打包编译验证，测试执行待 Mac/模拟器环境补跑。
+
 ## build14 当前状态（2026-11-30）
 - 13:52交付核验：固定审核开发二ab99eab9通过d9f08fd日志模型成员最小修正（PlaybackStatusResponse.task、PlaybackTask.unavailableStatus）。首次仅打包run46361474358因三处成员引用编译失败；修后package-only run46361779309 completed/success，提交d9f08fd2db649669403f40bf6a88d239df9eb90b。IPA CRC通过，fr.kdns.kenmusic.apu / 0.1.0 / build14，3,046,659字节，SHA256 4782f319e7114bc9c9a9b92d57314003d878a925a81477245504fdce819caaff，未签名。artifact15350966546下载摘要与GitHub digest一致。仅设备Release编译，无XCTest/模拟器/云测。
 - Worker f5754b46已部署，版本46bdc7ff-120b-409d-a7c3-d9f66e012c43；部署日志无资产更新、未执行迁移或D1写入。13:44北京时间按App搜索→艺人详情链路保存完整原始响应，周杰伦/Taylor Swift/陈奕迅/邓紫棋/林俊杰均HTTP200、total=实际10、shortfall0、incomplete=false；十份search/detail原始文件SHA与请求记录一致。首次直取网易入口三份502仍保留，不算成功证据。证据在开发二2c65a5b2工作区build14-evidence/。

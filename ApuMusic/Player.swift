@@ -174,6 +174,13 @@ final class Player: ObservableObject {
         let key = Self.cacheKey(track: track)
         preparation = Task { [weak self] in
             guard let self else { return }
+            let switchHint = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, self.selection == selected,
+                      self.playbackMessage == "正在准备音频…" else { return }
+                self.playbackMessage = "正在换音源…"
+            }
+            defer { switchHint.cancel() }
             do {
                 let prepared: PreparedPlayback
                 if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < .seconds(120) {
