@@ -121,6 +121,27 @@ final class ApuFmTests: XCTestCase {
         XCTAssertNil(track.tier)
     }
 
+    func testFmWatchdogDowngradesQualityOnceThenSkips() {
+        // 真机事故（build17）：FM 首曲卡在「正在准备音频…」5 秒没出声。
+        // 看门狗第一次超时先降一档质量重播同一曲，第二次才跳歌上报。
+        var state = FmDowngradeState()
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t1"), .downgrade)
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t1"), .skip)
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t1"), .downgrade, "跳过后同曲在新一轮可再次降档")
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t2"), .downgrade, "换曲后重新计数")
+        state.clear()
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t2"), .downgrade)
+    }
+
+    func testAudioSessionConfigureGateRunsOnce() {
+        // AVAudioSession.setActive 在主线程同步调用曾把主线程堵死（Hang Risk）：
+        // 会话只允许在启动时后台配置一次，播放路径不再碰它。
+        var gate = AudioSessionGate()
+        XCTAssertTrue(gate.beginConfigure())
+        XCTAssertFalse(gate.beginConfigure())
+        XCTAssertFalse(gate.beginConfigure())
+    }
+
     func testQuotaExceededMapsToBusyMessageAndRetriesAsNetwork() {
         // 服务端额度耗尽时回 503 d1_quota_exceeded：界面显示实话
         // 「服务繁忙，稍后重试」，且按瞬时网络类错误可重试一次。
