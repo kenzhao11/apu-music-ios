@@ -209,7 +209,7 @@ struct FmScreen: View {
             displayedTrack = nil
             return
         }
-        guard let displayedTrack, displayedTrack.id != current.id else {
+        guard let existingTrack = displayedTrack, existingTrack.id != current.id else {
             if displayedTrack?.id != current.id { displayedTrack = current }
             return
         }
@@ -255,6 +255,11 @@ struct FmScreen: View {
 private struct VinylDisc<Content: View>: UIViewRepresentable {
     var spinning: Bool
     var content: Content
+
+    init(spinning: Bool, @ViewBuilder content: () -> Content) {
+        self.spinning = spinning
+        self.content = content()
+    }
 
     final class Coordinator {
         var host: UIHostingController<AnyView>?
