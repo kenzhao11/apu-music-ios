@@ -89,6 +89,38 @@ final class ApuFmTests: XCTestCase {
         XCTAssertFalse(state.isArmed(for: selectionB))
     }
 
+    func testFmPoolErrorCodeParsesServerCode() {
+        // 2026-12-13 真机事故：池子接口 503 fm_not_ready 时 App 必须能在日志里
+        // 打出状态码和服务端 code，而不是只剩 URLError.badServerResponse。
+        let body = Data(#"{"detail":"FM 池子还没导入","code":"fm_not_ready"}"#.utf8)
+        XCTAssertEqual(MusicAPI.fmErrorCode(from: body), "fm_not_ready")
+        XCTAssertNil(MusicAPI.fmErrorCode(from: Data("not json".utf8)))
+        XCTAssertNil(MusicAPI.fmErrorCode(from: Data(#"{"detail":"x"}"#.utf8)))
+    }
+
+    func testFmPoolCacheRoundTripsTracksWithoutPlaybackURLs() throws {
+        // 接口失败时先用上次成功的池子播：缓存只存曲目与源 ID（FmPoolTrack
+        // 字段），绝不存播放地址（模型里没有 URL 字段，往返后仍不应出现）。
+        let suiteName = "FmPoolCacheTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        XCTAssertNil(FmPoolCache.load(defaults: defaults))
+        let original = try makePoolTrack()
+        FmPoolCache.save([original], defaults: defaults)
+        let loaded = try XCTUnwrap(FmPoolCache.load(defaults: defaults))
+        XCTAssertEqual(loaded, [original])
+    }
+
+    func testFmPoolTrackDecodesWithNullOptionals() throws {
+        // 服务端空字段可能为 null：可选字段缺失不应让整池解析失败。
+        let json = #"{"spotify_id":"spx","title":"歌","artist":"歌手","album":null,"duration":null,"cover":null,"platform":"netease","source_id":"42","tier":null}"#
+        let track = try JSONDecoder().decode(FmPoolTrack.self, from: Data(json.utf8))
+        XCTAssertEqual(track.spotifyID, "spx")
+        XCTAssertNil(track.album)
+        XCTAssertNil(track.duration)
+        XCTAssertNil(track.tier)
+    }
+
     func testFmCreatePlaybackUsesEightSecondTimeoutNotThirty() async throws {
         DelayedPlaybackStub.delay = 0
         DelayedPlaybackStub.requestCount = 0
