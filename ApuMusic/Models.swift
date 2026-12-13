@@ -125,14 +125,27 @@ enum MusicAPI {
 
     /// FM 池子（网站版 GET /api/v1/fm/pool）：已验证映射，无播放 URL。
     /// FM 的请求一律短超时 8 秒，不沿用老问题 23 给普通播放放宽的 30 秒。
+    /// 失败时把 HTTP 状态码和服务端 code 打进日志（真机事故曾只剩一个
+    /// badServerResponse，503 fm_not_ready 的真实原因无从排查）。
     static func fmPool(timeoutInterval: TimeInterval = 8) async throws -> [FmPoolTrack] {
         var request = URLRequest(url: try endpoint("fm/pool"), timeoutInterval: timeoutInterval)
         request.httpShouldHandleCookies = true
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else {
+            let code = fmErrorCode(from: data) ?? "-"
+            logger.error("fm pool load failed status=\(status, privacy: .public) code=\(code, privacy: .public)")
             throw URLError(.badServerResponse)
         }
-        return try JSONDecoder().decode(FmPoolResponse.self, from: data).tracks
+        let tracks = try JSONDecoder().decode(FmPoolResponse.self, from: data).tracks
+        logger.info("fm pool loaded tracks=\(tracks.count, privacy: .public)")
+        return tracks
+    }
+
+    /// 服务端错误 body 里的 code（如 fm_not_ready），供日志与排查用。
+    static func fmErrorCode(from data: Data) -> String? {
+        struct FmErrorBody: Decodable { var code: String? }
+        return (try? JSONDecoder().decode(FmErrorBody.self, from: data))?.code
     }
 
     /// FM 单首失败上报（网站版 POST /api/v1/fm/fail）：服务端累计 3 次后把该曲
@@ -145,8 +158,14 @@ enum MusicAPI {
             var reason: String
             enum CodingKeys: String, CodingKey { case spotifyID = "spotify_id", reason }
         }
-        let decoded: FmFailResponse? = try? await post("fm/fail", body: Body(spotifyID: spotifyID, reason: reason), timeoutInterval: timeoutInterval)
-        return decoded?.enabled
+        do {
+            let decoded: FmFailResponse? = try await post("fm/fail", body: Body(spotifyID: spotifyID, reason: reason), timeoutInterval: timeoutInterval)
+            return decoded?.enabled
+        } catch {
+            // 上报失败不影响跳歌本身，但要留下状态码线索（真机曾遇 503）。
+            logger.error("fm fail report failed: \(String(reflecting: error as NSError), privacy: .private)")
+            return nil
+        }
     }
 
     static func playbackStatus(id: String, since: String, timeoutInterval: TimeInterval = 20) async throws -> PlaybackStatusResponse {
@@ -169,6 +188,9 @@ enum MusicAPI {
                 logger.info("playbacks stage=\(stage, privacy: .public) attempt=\(attempt + 1, privacy: .public) status=\(status, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
                 if let http = response.1 as? HTTPURLResponse,
                    [408, 429, 500, 502, 503, 504].contains(http.statusCode) {
+                    if fmErrorCode(from: response.0) == "d1_quota_exceeded" {
+                        throw NSError(domain: PlaybackFailure.quotaDomain, code: 503)
+                    }
                     throw URLError(.badServerResponse)
                 }
                 result = response
@@ -258,8 +280,13 @@ enum AudioCompleteness {
 }
 
 enum PlaybackFailure {
+    /// 服务端 D1 读额度耗尽（503 code=d1_quota_exceeded）专用错误域：
+    /// 界面显示「服务繁忙，稍后重试」而不是含糊的网络错误。
+    static let quotaDomain = "ApuMusicQuota"
+
     static func isNetwork(_ error: Error) -> Bool {
         let failure = error as NSError
+        if failure.domain == quotaDomain { return true }
         if failure.domain == NSURLErrorDomain {
             return [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet,
                     NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed,
@@ -272,6 +299,7 @@ enum PlaybackFailure {
     }
 
     static func message(_ error: Error) -> String {
+        if (error as NSError).domain == quotaDomain { return "服务繁忙，稍后重试。" }
         if let playback = error as? PlaybackError {
             switch playback {
             case .incomplete: return "这首歌只有试听片段，不能保存。"
@@ -294,7 +322,8 @@ struct FmFailResponse: Decodable {
 
 /// 网站版 FM 池子的一行（GET /api/v1/fm/pool）。App 不再做一套匹配：
 /// 直接把池中映射转成 Track，播放时走与网站相同的 ephemeral selected_id。
-struct FmPoolTrack: Decodable, Equatable {
+/// 只含曲目与源平台/ID，绝不含播放 URL——这也是它能被整池缓存的原因。
+struct FmPoolTrack: Decodable, Encodable, Equatable {
     var spotifyID: String
     var title: String
     var artist: String
@@ -325,6 +354,25 @@ struct FmPoolTrack: Decodable, Equatable {
         Track(id: spotifyID, platform: platform, song: title, singer: artist,
               album: album, duration: duration, cover: cover, sourceId: sourceID,
               selectedId: Self.ephemeralSelectedID(platform: platform, sourceID: sourceID))
+    }
+}
+
+/// 上一次成功加载的 FM 池子缓存（UserDefaults）。接口失败时先用缓存播，
+/// 只存 FmPoolTrack 字段（曲目 + 源平台/ID），绝不存播放地址。
+enum FmPoolCache {
+    static let storageKey = "fmPool.snapshot.v1"
+
+    static func save(_ tracks: [FmPoolTrack], defaults: UserDefaults = .standard) {
+        guard !tracks.isEmpty,
+              let data = try? JSONEncoder().encode(tracks) else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    static func load(defaults: UserDefaults = .standard) -> [FmPoolTrack]? {
+        guard let data = defaults.data(forKey: storageKey),
+              let tracks = try? JSONDecoder().decode([FmPoolTrack].self, from: data),
+              !tracks.isEmpty else { return nil }
+        return tracks
     }
 }
 
@@ -974,32 +1022,29 @@ struct Lyrics: Decodable {
         guard let plain, !plain.isEmpty else { return [] }
         let pattern = #"^\[([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,3}))?\](.*)$"#
         guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
-        var lines: [LyricLine] = []
-        let textLines = plain.components(separatedBy: .newlines)
-        for (index, text) in textLines.enumerated() {
-            let whole = NSRange(text.startIndex..<text.endIndex, in: text)
-            guard let match = expression.firstMatch(in: text, range: whole),
-                  let minutesRange = Range(match.range(at: 1), in: text),
+        func stamp(_ text: String, _ match: NSTextCheckingResult) -> Double? {
+            guard let minutesRange = Range(match.range(at: 1), in: text),
                   let secondsRange = Range(match.range(at: 2), in: text),
-                  let textRange = Range(match.range(at: 4), in: text),
                   let minutes = Double(text[minutesRange]),
-                  let seconds = Double(text[secondsRange]) else { continue }
+                  let seconds = Double(text[secondsRange]) else { return nil }
             var fraction = 0.0
             if let fractionRange = Range(match.range(at: 3), in: text) {
                 let digits = String(text[fractionRange])
                 fraction = (Double(digits) ?? 0) / pow(10, Double(digits.count))
             }
-            let start = minutes * 60 + seconds + fraction
+            return minutes * 60 + seconds + fraction
+        }
+        var lines: [LyricLine] = []
+        let textLines = plain.components(separatedBy: .newlines)
+        for (index, text) in textLines.enumerated() {
+            let whole = NSRange(text.startIndex..<text.endIndex, in: text)
+            guard let match = expression.firstMatch(in: text, range: whole),
+                  let textRange = Range(match.range(at: 4), in: text),
+                  let start = stamp(text, match) else { continue }
             let nextStart = textLines.dropFirst(index + 1).compactMap { candidate -> Double? in
                 let range = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
-                guard let candidateMatch = expression.firstMatch(in: candidate, range: range),
-                      let candidateMinutes = Range(candidateMatch.range(at: 1), in: candidate),
-                      let candidateSeconds = Range(candidateMatch.range(at: 2), in: candidate) else { return nil }
-                let candidateFraction = Range(candidateMatch.range(at: 3), in: candidate).map { value in
-                    let digits = String(candidate[value])
-                    return (Double(digits) ?? 0) / pow(10, Double(digits.count))
-                } ?? 0
-                return (Double(candidate[candidateMinutes]) ?? 0) * 60 + (Double(candidate[candidateSeconds]) ?? 0) + candidateFraction
+                guard let candidateMatch = expression.firstMatch(in: candidate, range: range) else { return nil }
+                return stamp(candidate, candidateMatch)
             }.first ?? start + 5
             let lyric = String(text[textRange]).trimmingCharacters(in: .whitespaces)
             lines.append(LyricLine(start: start, end: max(start, nextStart - 0.02), words: [LyricWord(start: start, end: nextStart, text: lyric)]))

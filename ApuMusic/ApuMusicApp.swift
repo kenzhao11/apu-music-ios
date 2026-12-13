@@ -642,6 +642,12 @@ struct LibraryScreen: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("设置") {
+                    NavigationLink { AudioSettingsScreen() } label: {
+                        Label("音频设置", systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityIdentifier("音频设置")
+                }
                 Section {
                         NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
                         Label("喜欢的歌曲", systemImage: "heart.fill")
@@ -834,6 +840,98 @@ private extension View {
     }
 }
 
+/// 当前实际音质小标 + 音效快捷切换（播放页与 FM 页共用）。
+struct AudioBadgeRow: View {
+    @EnvironmentObject private var player: Player
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(player.currentQualityLabel)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Color(red: 0.72, green: 0.92, blue: 0.56))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .overlay(Capsule().stroke(Color(red: 0.72, green: 0.92, blue: 0.56).opacity(0.7), lineWidth: 1))
+                .accessibilityIdentifier("音质徽标")
+            Button { player.cycleEffectPreset() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "waveform")
+                    Text("音效·\(player.effectPreset.rawValue)")
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.white.opacity(0.16)))
+            }
+            .accessibilityIdentifier("音效快捷按钮")
+        }
+    }
+}
+
+struct AudioSettingsScreen: View {
+    @EnvironmentObject private var player: Player
+    @State private var customGains: [Double] = AudioPreferences.customGainsDB
+    private let bandLabels = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+
+    var body: some View {
+        List {
+            Section("音质") {
+                Picker("音质", selection: Binding(
+                    get: { player.qualityTier },
+                    set: { player.setQualityTier($0) })) {
+                    Text("标准").tag(PlaybackQuality.standard)
+                    Text("高品").tag(PlaybackQuality.high)
+                    Text("无损").tag(PlaybackQuality.lossless)
+                }
+                .accessibilityIdentifier("音质选择")
+                Text("实际音质由音源决定，界面会按当前歌曲显示小标。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("音效") {
+                ForEach(AudioEffectPreset.allCases) { preset in
+                    Button {
+                        player.setEffectPreset(preset)
+                    } label: {
+                        HStack {
+                            Text(preset.rawValue).foregroundStyle(.white)
+                            Spacer()
+                            if player.effectPreset == preset {
+                                Image(systemName: "checkmark").foregroundStyle(Color(red: 0.72, green: 0.92, blue: 0.56))
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("音效-\(preset.rawValue)")
+                }
+                Text(Player.currentAudioRoute() == .headphone ? "当前：耳机版参数" : "当前：外放版参数（耳机插入后自动切换）")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if player.effectPreset == .custom {
+                Section("自定义均衡器") {
+                    ForEach(Array(zip(bandLabels.indices, bandLabels)), id: \.0) { index, label in
+                        HStack {
+                            Text(label).font(.system(size: 12)).frame(width: 34, alignment: .leading)
+                            Slider(value: Binding(
+                                get: { customGains[index] },
+                                set: { value in
+                                    customGains[index] = value
+                                    player.setCustomGain(at: index, value: value)
+                                }), in: -12...12, step: 1)
+                            Text(String(format: "%+.0f", customGains[index]))
+                                .font(.system(size: 12)).frame(width: 40, alignment: .trailing)
+                        }
+                        .accessibilityIdentifier("均衡器-\(label)")
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.black)
+        .foregroundStyle(.white)
+        .navigationTitle("音频设置")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct NowPlayingScreen: View {
     private let logger = Logger(subsystem: "ApuMusic", category: "lyrics")
     @EnvironmentObject private var player: Player
@@ -872,6 +970,7 @@ struct NowPlayingScreen: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(player.current?.song ?? "").font(.system(size: 22, weight: .bold)).lineLimit(2)
                             Text(player.current?.singer ?? "").font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
+                            AudioBadgeRow()
                         }
                         Spacer(minLength: 0)
                         Button(action: toggleFavorite) {

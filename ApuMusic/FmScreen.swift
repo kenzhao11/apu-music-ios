@@ -32,13 +32,31 @@ struct FmScreen: View {
                 PlaybackProgressControls(progress: player.progress, seek: player.seek)
                     .padding(.horizontal, 28)
                 controls
-                if !player.playbackMessage.isEmpty {
-                    Text(player.playbackMessage)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(player.playbackFailed ? Color.orange : Color.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 20)
-                        .accessibilityIdentifier("播放状态")
+                if !player.playbackMessage.isEmpty || (player.playbackFailed && !player.fmActive) {
+                    VStack(spacing: 8) {
+                        if !player.playbackMessage.isEmpty {
+                            Text(player.playbackMessage)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(player.playbackFailed ? Color.orange : Color.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 20)
+                                .accessibilityIdentifier("播放状态")
+                        }
+                        if player.playbackFailed && !player.fmActive {
+                            Button("重试") {
+                                Task {
+                                    await player.startFmIfNeeded()
+                                    if displayedTrack == nil { displayedTrack = player.current }
+                                }
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.18)))
+                            .accessibilityIdentifier("FM重试按钮")
+                        }
+                    }
                 }
                 Spacer(minLength: 6)
             }
@@ -182,6 +200,7 @@ struct FmScreen: View {
                 .font(.system(size: 15))
                 .foregroundStyle(Color.white.opacity(0.75))
                 .lineLimit(1)
+            AudioBadgeRow()
         }
         .padding(.horizontal, 24)
     }

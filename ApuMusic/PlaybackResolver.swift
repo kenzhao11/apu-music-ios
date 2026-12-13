@@ -43,9 +43,24 @@ struct PreparedPlayback {
 enum PlaybackResolver {
     private static let logger = Logger(subsystem: "ApuMusic", category: "playback")
 
+    /// `overallDeadlineSeconds`, when set, bounds the WHOLE preparation
+    /// (create request + readiness wait) from entry: at expiry the
+    /// in-flight work is cancelled and URLError.timedOut is thrown, so a
+    /// slow create can never stretch a short budget (e.g. the lossless
+    /// 3-second start window falling back to high quality). When nil the
+    /// historical behaviour is kept: `readyDeadlineSeconds` bounds only
+    /// the wait stage after creation.
     static func prepare(track: Track, quality: PlaybackQuality = .siteQuality, forDownload: Bool = false,
                         createTimeoutInterval: TimeInterval = 30, statusTimeoutInterval: TimeInterval = 20,
-                        readyDeadlineSeconds: Int64 = 240) async throws -> PreparedPlayback {
+                        readyDeadlineSeconds: Int64 = 240, overallDeadlineSeconds: TimeInterval? = nil) async throws -> PreparedPlayback {
+        if let overallDeadlineSeconds {
+            let deadline = ContinuousClock.now + .seconds(overallDeadlineSeconds)
+            return try await withOverallDeadline(deadline) {
+                try await prepare(track: track, quality: quality, forDownload: forDownload,
+                                  createTimeoutInterval: min(createTimeoutInterval, overallDeadlineSeconds), statusTimeoutInterval: statusTimeoutInterval,
+                                  readyDeadlineSeconds: readyDeadlineSeconds, overallDeadlineSeconds: nil)
+            }
+        }
         let started = Date()
         let target = PlaybackTarget(track: track, quality: quality)
         let created = try await MusicAPI.createPlayback(target.request, timeoutInterval: createTimeoutInterval).task
@@ -61,6 +76,68 @@ enum PlaybackResolver {
         // One line per prepared playback, for on-device diagnosis.
         logger.info("selected_id=\(target.selectedId, privacy: .private) task=\(ready.id, privacy: .private) 音频已就绪")
         return PreparedPlayback(task: ready, audioURL: url)
+    }
+
+    /// Races `operation` against `deadline`: whichever finishes first
+    /// wins, the loser is cancelled. The timeout branch throws
+    /// URLError.timedOut, which callers treat like any other slow-start
+    /// failure (e.g. lossless falling back to high quality).
+    private static func withOverallDeadline<T>(_ deadline: ContinuousClock.Instant,
+                                               operation: @escaping () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                if remaining > .zero { try await Task.sleep(for: remaining) }
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw URLError(.timedOut) }
+            group.cancelAll()
+            return result
+        }
+    }
+
+    /// 网页 fm.js 的直连兜底：我们 Worker 的解析失败时，直接请求上游
+    /// music.op.wiki 建任务并轮询（selected_id 用源站 song id，不带 tmp--）。
+    /// 8 秒预算，和 FM 的 Worker 路径一致。
+    static func prepareDirectOpWiki(track: Track, quality: PlaybackQuality = .high) async throws -> PreparedPlayback {
+        guard let base = URL(string: "https://music.op.wiki") else {
+            throw PlaybackError.unavailable("无法播放当前歌曲")
+        }
+        let requestBody = PlaybackRequest(
+            platform: track.platform,
+            query: "\(track.song) \(track.singer)".trimmingCharacters(in: .whitespaces),
+            selectedId: track.sourceId ?? track.id,
+            quality: quality.rawValue,
+            streamingMode: nil)
+        var request = URLRequest(url: base.appendingPathComponent("api/v1/playbacks"), timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(requestBody)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else {
+            logger.error("direct op.wiki create failed status=\(status, privacy: .public) code=\(MusicAPI.fmErrorCode(from: data) ?? "-", privacy: .public)")
+            throw URLError(.badServerResponse)
+        }
+        var task = try JSONDecoder().decode(PlaybackStatusResponse.self, from: data).task
+        let deadline = ContinuousClock.now + .seconds(8)
+        while ContinuousClock.now < deadline {
+            if task.isReadyForNativePlayback,
+               let url = task.nativeAudioURL(relativeTo: base) {
+                logger.info("direct op.wiki ready task=\(task.id, privacy: .private) url_host=\(url.host() ?? "-", privacy: .public) url_path=\(url.path(), privacy: .public)")
+                return PreparedPlayback(task: task, audioURL: url)
+            }
+            if task.status == "failed" { break }
+            try await Task.sleep(for: .milliseconds(350))
+            let (pollData, pollResponse) = try await URLSession.shared.data(
+                for: URLRequest(url: base.appendingPathComponent("api/v1/playbacks/\(task.id)"), timeoutInterval: 8))
+            guard (pollResponse as? HTTPURLResponse)?.statusCode == 200 else { break }
+            task = try JSONDecoder().decode(PlaybackStatusResponse.self, from: pollData).task
+        }
+        logger.error("direct op.wiki timeout/failed task=\(task.id, privacy: .private) state=\(task.status, privacy: .public)")
+        throw PlaybackError.unavailable("无法播放当前歌曲")
     }
 
     /// App.vue:330-380 `waitForReady`: `failed` is final; otherwise long-poll

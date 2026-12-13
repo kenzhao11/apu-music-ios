@@ -89,6 +89,67 @@ final class ApuFmTests: XCTestCase {
         XCTAssertFalse(state.isArmed(for: selectionB))
     }
 
+    func testFmPoolErrorCodeParsesServerCode() {
+        // 2026-12-13 真机事故：池子接口 503 fm_not_ready 时 App 必须能在日志里
+        // 打出状态码和服务端 code，而不是只剩 URLError.badServerResponse。
+        let body = Data(#"{"detail":"FM 池子还没导入","code":"fm_not_ready"}"#.utf8)
+        XCTAssertEqual(MusicAPI.fmErrorCode(from: body), "fm_not_ready")
+        XCTAssertNil(MusicAPI.fmErrorCode(from: Data("not json".utf8)))
+        XCTAssertNil(MusicAPI.fmErrorCode(from: Data(#"{"detail":"x"}"#.utf8)))
+    }
+
+    func testFmPoolCacheRoundTripsTracksWithoutPlaybackURLs() throws {
+        // 接口失败时先用上次成功的池子播：缓存只存曲目与源 ID（FmPoolTrack
+        // 字段），绝不存播放地址（模型里没有 URL 字段，往返后仍不应出现）。
+        let suiteName = "FmPoolCacheTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        XCTAssertNil(FmPoolCache.load(defaults: defaults))
+        let original = try makePoolTrack()
+        FmPoolCache.save([original], defaults: defaults)
+        let loaded = try XCTUnwrap(FmPoolCache.load(defaults: defaults))
+        XCTAssertEqual(loaded, [original])
+    }
+
+    func testFmPoolTrackDecodesWithNullOptionals() throws {
+        // 服务端空字段可能为 null：可选字段缺失不应让整池解析失败。
+        let json = #"{"spotify_id":"spx","title":"歌","artist":"歌手","album":null,"duration":null,"cover":null,"platform":"netease","source_id":"42","tier":null}"#
+        let track = try JSONDecoder().decode(FmPoolTrack.self, from: Data(json.utf8))
+        XCTAssertEqual(track.spotifyID, "spx")
+        XCTAssertNil(track.album)
+        XCTAssertNil(track.duration)
+        XCTAssertNil(track.tier)
+    }
+
+    func testFmWatchdogDowngradesQualityOnceThenSkips() {
+        // 真机事故（build17）：FM 首曲卡在「正在准备音频…」5 秒没出声。
+        // 看门狗第一次超时先降一档质量重播同一曲，第二次才跳歌上报。
+        var state = FmDowngradeState()
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t1"), .downgrade)
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t1"), .skip)
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t1"), .downgrade, "跳过后同曲在新一轮可再次降档")
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t2"), .downgrade, "换曲后重新计数")
+        state.clear()
+        XCTAssertEqual(state.timeoutAction(forTrackID: "t2"), .downgrade)
+    }
+
+    func testAudioSessionConfigureGateRunsOnce() {
+        // AVAudioSession.setActive 在主线程同步调用曾把主线程堵死（Hang Risk）：
+        // 会话只允许在启动时后台配置一次，播放路径不再碰它。
+        var gate = AudioSessionGate()
+        XCTAssertTrue(gate.beginConfigure())
+        XCTAssertFalse(gate.beginConfigure())
+        XCTAssertFalse(gate.beginConfigure())
+    }
+
+    func testQuotaExceededMapsToBusyMessageAndRetriesAsNetwork() {
+        // 服务端额度耗尽时回 503 d1_quota_exceeded：界面显示实话
+        // 「服务繁忙，稍后重试」，且按瞬时网络类错误可重试一次。
+        let error = NSError(domain: "ApuMusicQuota", code: 503)
+        XCTAssertEqual(PlaybackFailure.message(error), "服务繁忙，稍后重试。")
+        XCTAssertTrue(PlaybackFailure.isNetwork(error))
+    }
+
     func testFmCreatePlaybackUsesEightSecondTimeoutNotThirty() async throws {
         DelayedPlaybackStub.delay = 0
         DelayedPlaybackStub.requestCount = 0
