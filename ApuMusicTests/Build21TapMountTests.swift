@@ -52,7 +52,7 @@ final class Build21TapMountTests: XCTestCase {
         let input = item.audioMix?.inputParameters.first
         XCTAssertNotNil(input, "audioMix must carry the tap input parameters")
         if let input {
-            let tap = input.value(forKeyPath: "audioTap")
+            let tap = input.value(forKeyPath: "audioTapProcessor")
             XCTAssertNotNil(tap, "input parameters must actually hold the MTAudioProcessingTap")
         }
 
@@ -70,7 +70,7 @@ final class Build21TapMountTests: XCTestCase {
         }
         XCTAssertTrue(progressed, "item with mounted tap must actually play/process audio")
         if let input {
-            if #available(iOS 17.0, *), let mountedTap = input.audioTap {
+            if let mountedTap = input.audioTapProcessor {
                 XCTAssertGreaterThan(ApuAudioTapProcessedFrames(mountedTap), 0,
                                      "tap process callback must actually run on the mounted tap (frames > 0)")
             } else {

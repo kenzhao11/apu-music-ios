@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaToolbox
 import OSLog
 
 /// 把当前音效预设挂到 AVPlayerItem 上（MTAudioProcessingTap）。
@@ -65,16 +66,13 @@ enum AudioEffectTapFactory {
         let input = AVMutableAudioMixInputParameters(track: track)
         // build21: 不要用 responds/perform 运行时探测——真机与模拟器上
         // responds(to: "setAudioTap:") 都返回 false，build19/20 的 tap
-        // 从未挂上（Ken 听不出音效；ObjC 头文件里也没有 audioTap 属性
-        // 可直写，run 49127899245 编译错误为证）。setter 在 Swift 层：
-        // 直接写 input.audioTap（SDK 的 Swift overlay 提供）。
-        if #available(iOS 17.0, *) {
-            input.audioTap = tap
-        } else {
-            item.audioMix = nil
-            effectLogger.error("effect apply failed reason=audioTapUnavailableOS bands=\(params.bands.count, privacy: .public)")
-            return false
-        }
+        // 从未挂上（Ken 听不出音效）。正确 API 是 audioTapProcessor
+        // （setter setAudioTapProcessor:，Apple 文档 AVMutableAudioMix-
+        // InputParameters → Getting an audio tap）；audioTap/setAudioTap:
+        // 这两个名字不存在（runs 49127899245/49130186409 编译错误为证）。
+        // makeTap 已按 Create 规则 takeRetainedValue，audioTapProcessor
+        // setter 持有引用后本地强引用释放即平衡，不重复 release。
+        input.audioTapProcessor = tap
         mix.inputParameters = [input]
         item.audioMix = mix
         effectLogger.info("effect apply ok bands=\(params.bands.count, privacy: .public) makeupDB=\(params.makeupDB, privacy: .public) widen=\(params.widen, privacy: .public) virtualBass=\(params.virtualBass, privacy: .public)")

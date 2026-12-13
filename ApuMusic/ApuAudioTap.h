@@ -34,7 +34,7 @@ void ApuAudioTapRelease(MTAudioProcessingTapRef tap);
 
 /// build21: 该 tap 已处理的帧数（0 = 还没处理过）。测试断言「真的挂上并
 /// 在处理」用；生产首次 process 日志另行打。tap 由 audioMix 的 input
-/// 参数持有（Swift 直接读写 input.audioTap），此处只按引用查计数。
+/// 参数持有（Swift 直接读写 input.audioTapProcessor），此处只按引用查计数。
 long long ApuAudioTapProcessedFrames(MTAudioProcessingTapRef tap);
 
 #ifdef __cplusplus
