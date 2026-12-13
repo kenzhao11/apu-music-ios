@@ -1,0 +1,57 @@
+import AVFoundation
+import Foundation
+
+/// 把当前音效预设挂到 AVPlayerItem 上（MTAudioProcessingTap）。
+/// 预设为「关闭」或建 tap 失败时卸下 audioMix，回到原始直通。
+enum AudioEffectTapFactory {
+    static func makeTap(params: EffectParams) -> MTAudioProcessingTap? {
+        let bands = Array(params.bands.prefix(12))
+        let freqs = bands.map(\.frequency)
+        let gains = bands.map(\.gainDB)
+        let qs = bands.map(\.q)
+        let kinds = bands.map { band -> Int32 in
+            switch band.kind {
+            case .lowShelf: return 0
+            case .peaking: return 1
+            case .highShelf: return 2
+            }
+        }
+        return freqs.withUnsafeBufferPointer { f in
+            gains.withUnsafeBufferPointer { g in
+                qs.withUnsafeBufferPointer { q in
+                    kinds.withUnsafeBufferPointer { k in
+                        ApuAudioTapCreateFlat(
+                            Int32(bands.count), f.baseAddress, g.baseAddress, q.baseAddress, k.baseAddress,
+                            params.thresholdDB, params.ratio, params.attackMs, params.releaseMs,
+                            params.makeupDB, params.widen, params.crossfeed, params.virtualBass,
+                            params.ceilingDB)
+                    }
+                }
+            }
+        }
+    }
+
+    static func isBypass(_ params: EffectParams) -> Bool {
+        params.bands.isEmpty && params.ratio <= 1 && params.widen == 0 && params.virtualBass == 0 && params.crossfeed == 0
+    }
+
+    /// 挂 tap 需要音频轨道；资产未加载完时返回 false，readyToPlay 后重试。
+    @discardableResult
+    static func apply(params: EffectParams, to item: AVPlayerItem) -> Bool {
+        if isBypass(params) {
+            item.audioMix = nil
+            return true
+        }
+        guard let track = item.asset.tracks(withMediaType: .audio).first else { return false }
+        guard let tap = makeTap(params: params) else {
+            item.audioMix = nil
+            return false
+        }
+        let mix = AVMutableAudioMix()
+        let input = AVMutableAudioMixInputParameters(track: track)
+        input.audioTap = tap
+        mix.inputParameters = [input]
+        item.audioMix = mix
+        return true
+    }
+}

@@ -129,6 +129,10 @@ final class Player: ObservableObject {
     /// `setQueue` relinquishes FM, so only one owner ever sounds.
     @Published private(set) var fmActive = false
     @Published private(set) var fmPoolCount = 0
+    @Published private(set) var effectPreset: AudioEffectPreset = AudioPreferences.effectPreset
+    @Published private(set) var qualityTier: PlaybackQuality = AudioPreferences.qualityTier
+    @Published private(set) var currentQualityLabel: String = "无损"
+    private var routeChangeObserver: NSObjectProtocol?
     private var fmPool: [Track] = []
     private var fmDisabledIDs = Set<String>()
     private var fmPrefetched: [String: (playback: PreparedPlayback, time: ContinuousClock.Instant)] = [:]
@@ -141,6 +145,10 @@ final class Player: ObservableObject {
 
     init() {
         configureAudioSessionOnce()
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.applyAudioEffectToCurrentItem() }
+        }
         MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in Task { await self?.play() }; return .success }
         MPRemoteCommandCenter.shared().pauseCommand.addTarget { [weak self] _ in Task { await self?.pause() }; return .success }
         MPRemoteCommandCenter.shared().nextTrackCommand.addTarget { [weak self] _ in Task { await self?.next() }; return .success }
@@ -166,6 +174,43 @@ final class Player: ObservableObject {
                 Self.logger.error("audio session configure failed: \(String(reflecting: error as NSError), privacy: .private)")
             }
         }
+    }
+
+    // MARK: - 音质与音效偏好
+
+    static func currentAudioRoute() -> AudioRoute {
+        let headphoneTypes: [AVAudioSession.Port] = [.headphones, .headsetMic, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .carAudio]
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return outputs.contains { headphoneTypes.contains($0.portType) } ? .headphone : .speaker
+    }
+
+    func setQualityTier(_ tier: PlaybackQuality) {
+        qualityTier = tier
+        AudioPreferences.qualityTier = tier
+    }
+
+    func setEffectPreset(_ preset: AudioEffectPreset) {
+        effectPreset = preset
+        AudioPreferences.effectPreset = preset
+        applyAudioEffectToCurrentItem()
+    }
+
+    func cycleEffectPreset() {
+        setEffectPreset(effectPreset.next())
+    }
+
+    func setCustomGain(at index: Int, value: Double) {
+        var gains = AudioPreferences.customGainsDB
+        guard gains.indices.contains(index) else { return }
+        gains[index] = min(12, max(-12, value))
+        AudioPreferences.customGainsDB = gains
+        if effectPreset == .custom { applyAudioEffectToCurrentItem() }
+    }
+
+    func applyAudioEffectToCurrentItem() {
+        guard let item = engine?.currentItem else { return }
+        let params = AudioPreferences.params(for: Self.currentAudioRoute())
+        AudioEffectTapFactory.apply(params: params, to: item)
     }
 
     func isUnavailable(_ track: Track) -> Bool {
@@ -318,7 +363,7 @@ final class Player: ObservableObject {
             guard let self else { return }
             do {
                 let prepared = try await PlaybackResolver.prepare(
-                    track: track, quality: .standard,
+                    track: track, quality: self.qualityTier.lowered(),
                     createTimeoutInterval: 8, statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
                 guard self.selection == selected, self.fmActive, self.current?.id == track.id else { return }
                 self.activePlaybackTaskID = prepared.task.id
@@ -361,7 +406,7 @@ final class Player: ObservableObject {
             Task { [weak self] in
                 guard let self else { return }
                 let prepared = try? await PlaybackResolver.prepare(
-                    track: track, createTimeoutInterval: 8,
+                    track: track, quality: self.qualityTier, createTimeoutInterval: 8,
                     statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
                 self.fmPrefetchInFlight.remove(key)
                 guard let prepared, self.fmActive else { return }
@@ -440,7 +485,7 @@ final class Player: ObservableObject {
                     // FM 短超时：Worker 解析失败先直连 music.op.wiki 兜底（与网页一致）。
                     do {
                         prepared = try await PlaybackResolver.prepare(
-                            track: track, createTimeoutInterval: 8,
+                            track: track, quality: self.qualityTier, createTimeoutInterval: 8,
                             statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
                     } catch {
                         Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
@@ -463,9 +508,22 @@ final class Player: ObservableObject {
     }
 
     private static func prepareWithBoundedRetries(_ track: Track) async throws -> PreparedPlayback {
+        let preferred = AudioPreferences.qualityTier
+        // 无损优先：3 秒内起播不了（或直接失败）就降到高品，不拖慢起播。
+        if preferred == .lossless || preferred == .hires {
+            do {
+                return try await PlaybackResolver.prepare(
+                    track: track, quality: preferred, statusTimeoutInterval: 4, readyDeadlineSeconds: 3)
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                if (error as? PlaybackError)?.isUnplayable == true { throw error }
+                Self.logger.error("lossless start too slow or failed, falling back to high: \(String(reflecting: error as NSError), privacy: .private)")
+            }
+        }
+        let firstTier: PlaybackQuality = (preferred == .lossless || preferred == .hires) ? .high : preferred
         var lastError: Error = PlaybackError.unavailable("无法播放当前歌曲")
         for attempt in 0..<2 {
-            do { return try await PlaybackResolver.prepare(track: track, quality: .siteQuality) }
+            do { return try await PlaybackResolver.prepare(track: track, quality: firstTier) }
             catch {
                 lastError = error
                 if Task.isCancelled { throw CancellationError() }
@@ -480,7 +538,11 @@ final class Player: ObservableObject {
     private func install(_ prepared: PreparedPlayback) {
         // One URL only: the audio_url the backend returned for this task.
         // No probing request, no conversion, no alternate representation.
+        let requestedTier = prepared.task.quality.flatMap(PlaybackQuality.init(rawValue:)) ?? qualityTier
+        currentQualityLabel = PlaybackQualityBadge.label(
+            format: prepared.task.format, bitrate: prepared.task.bitrate, tier: requestedTier)
         installPlayer(source: prepared.audioURL)
+    }
     }
 
     private func installPlayer(source: URL) {
@@ -501,6 +563,7 @@ final class Player: ObservableObject {
                 if item.status == .failed {
                     self.handleItemFailure(item, error: item.error)
                 } else if item.status == .readyToPlay {
+                    self.applyAudioEffectToCurrentItem()
                     self.verifyAudioIsComplete(item)
                 }
             }
@@ -820,7 +883,7 @@ final class Player: ObservableObject {
         prefetchTrackID = next.id
         prefetchTask = Task { [weak self] in
             guard let self else { return }
-            guard let prepared = try? await PlaybackResolver.prepare(track: next),
+            guard let prepared = try? await PlaybackResolver.prepare(track: next, quality: qualityTier),
                   !Task.isCancelled else { return }
             self.prefetched = (key, prepared, .now)
         }
