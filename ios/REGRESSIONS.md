@@ -5,6 +5,7 @@
 - 改动：`MusicAPI.fmPool()` 失败日志打出 HTTP 状态码和服务端 `code`（`fmErrorCode` 解析错误 body），成功打池子条数；新增 `FmPoolCache`——每次成功加载把整池（仅 `FmPoolTrack` 曲目+源平台/ID，模型无播放 URL 字段）存 UserDefaults，`Player.startFmIfNeeded` 加载失败时改用缓存池播并提示「已用上次缓存的 FM 池子」，无缓存才显示加载不了；FM 页在加载失败且不在 FM 播时加「重试」按钮（`FM重试按钮`，点后重走 `startFmIfNeeded`）；build 号 16→17。
 - 测试：新增 `ApuFmTests` 3 条（错误 body code 解析、池子缓存往返且无播放地址字段、可选字段为 null 可解码），未删/未改旧断言。本轮按派单不跑云端 CI、不推送；XCTest 与 build17 IPA 待推送打包时验证，真机出声≤3 秒/切歌≤1 秒/连切 20 首/锁屏须 Ken 装包后验。
 - 打包（Ken 确认后只推分支不合 main）：ios-package-only run **49086097657** success（headSha=609718f），IPA 3,144,444 字节，SHA256 `7b0106a50cba72020c116d4414e3bf5da3ad056f6f68a14570902d8f92f85f5a`，CRC 通过，包内 `fr.kdns.kenmusic.apu`/0.1.0/**build17**，未签名，已放桌面 `ApuMusic-0.1.0-build17-unsigned.ipa`（workflow 内文件名仍硬编码 build16，桌面副本已按实际 build17 命名）。未跑 XCTest（package-only 流无测试步），真机验收待 Ken 装包。
+- 后续（分支 `fix/fm-quota-messages`，基于本分支未合 main）：播放接口收到服务端 503 `d1_quota_exceeded` 时显示「服务繁忙，稍后重试」并可瞬时重试一次（新增单元测试钉住）；打包 workflow 文件名改读 built app 的实际 `CFBundleVersion`（run 49087122813 success，artifact 已自动命名 build17，未覆盖桌面已交付的 build17 包）。
 
 ## build16 FM（探索 tab 换 FM 全屏页，对齐网站版）
 - 目标/现象：底部「探索」tab（原先只是重复挂 HomeScreen 的占位）改为「FM」唱片图标，点入即全屏黑胶 FM 页；原探索页代码未删、只是不再挂 tab。
