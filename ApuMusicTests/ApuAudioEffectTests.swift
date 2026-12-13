@@ -87,6 +87,61 @@ final class ApuAudioEffectTests: XCTestCase {
         XCTAssertEqual(PlaybackQualityBadge.label(format: nil, bitrate: nil, tier: .high), "320k")
     }
 
+    /// build20 真机（Hark/Pinky 21:33）: 外放预设听不出变化——旧外放参数把增益
+    /// 主要堆在 70–150Hz，手机扬声器放不出来。钉住：每个非关闭预设的外放版在
+    /// 200Hz–6kHz 有可闻的正增益，且 200Hz 以下的增益占比不得盖过中频。
+    func testSpeakerPresetsAudibleInMidBand() {
+        let minimums: [AudioEffectPreset: Double] = [
+            .studio: 5, .warm: 4, .panorama: 5, .speakerBoost: 8, .bass: 4, .vocal: 6,
+        ]
+        for (preset, minimum) in minimums {
+            let p = params(preset, .speaker)
+            let midPositive = p.bands
+                .filter { $0.kind == .peaking && (200...6000).contains($0.frequency) }
+                .map { max($0.gainDB, 0) }
+                .reduce(0, +)
+            XCTAssertGreaterThanOrEqual(midPositive, minimum,
+                "\(preset) speaker 200Hz–6kHz positive peaking gain must be audible (>=\(minimum)dB total)")
+            let subGain = p.bands
+                .filter { $0.frequency < 200 }
+                .map { abs($0.gainDB) }
+                .reduce(0, +)
+            XCTAssertLessThanOrEqual(subGain, midPositive,
+                "\(preset) speaker must not spend most of its gain below 200Hz")
+        }
+    }
+
+    /// build20: 外放版低音不得靠 150Hz 以下硬推（扬声器放不出来），应靠虚拟低音
+    /// 谐波；耳机版保留低频架（耳机能放出来）。
+    func testSpeakerBassUsesVirtualBassNotSubShelf() {
+        let speaker = params(.bass, .speaker)
+        XCTAssertFalse(speaker.bands.contains { $0.frequency < 150 && $0.gainDB > 2 },
+            "speaker bass must not boost below 150Hz directly")
+        XCTAssertGreaterThanOrEqual(speaker.virtualBass, 0.5, "speaker bass relies on virtual bass harmonics")
+        let headphone = params(.bass, .headphone)
+        XCTAssertTrue(headphone.bands.contains { $0.frequency < 150 && $0.gainDB >= 5 },
+            "headphone bass keeps the real sub shelf")
+    }
+
+    /// build20 调试开关：极端 EQ「电话音」预设必须存在（rawValue 查找，老代码上
+    /// 为 nil → 红），且不进快捷循环——循环操作永远碰不到它，只有设置里
+    /// 打开调试开关后才可选。
+    func testDebugPhonePresetExistsOutsideCycle() {
+        let debug = AudioEffectPreset(rawValue: "电话音（调试）")
+        XCTAssertNotNil(debug, "hidden extreme-EQ debug preset must exist")
+        guard let debug else { return }
+        XCTAssertFalse(AudioEffectPreset.cycleOrder.contains(debug))
+        for preset in AudioEffectPreset.cycleOrder {
+            XCTAssertNotEqual(preset.next(), debug, "cycle must never land on the debug preset")
+        }
+        // 1kHz 以下多段深切（单段受 ±12dB 上限约束，靠多段叠加出电话音效果）。
+        let p = params(debug, .speaker)
+        let deepBands = p.bands.filter { $0.frequency < 1000 && $0.gainDB <= -10 }
+        XCTAssertGreaterThanOrEqual(deepBands.count, 3, "deep cuts below 1kHz make it unmistakable")
+        XCTAssertTrue(p.bands.contains { (2000...4000).contains($0.frequency) && $0.gainDB >= 4 },
+            "voice-band boost completes the telephone effect")
+    }
+
     /// 回归（审核二轮）：makeTap 用 takeUnretainedValue 取出创建引用时没人平衡
     /// MTAudioProcessingTapCreate 的 +1，每次切预设/路由都漏一个 tap 且其状态
     /// 永不经 unprepare 释放。钉住所有权转移：用第二个强引用托住 tap 后，第一个
