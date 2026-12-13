@@ -121,6 +121,14 @@ final class ApuFmTests: XCTestCase {
         XCTAssertNil(track.tier)
     }
 
+    func testQuotaExceededMapsToBusyMessageAndRetriesAsNetwork() {
+        // 服务端额度耗尽时回 503 d1_quota_exceeded：界面显示实话
+        // 「服务繁忙，稍后重试」，且按瞬时网络类错误可重试一次。
+        let error = NSError(domain: "ApuMusicQuota", code: 503)
+        XCTAssertEqual(PlaybackFailure.message(error), "服务繁忙，稍后重试。")
+        XCTAssertTrue(PlaybackFailure.isNetwork(error))
+    }
+
     func testFmCreatePlaybackUsesEightSecondTimeoutNotThirty() async throws {
         DelayedPlaybackStub.delay = 0
         DelayedPlaybackStub.requestCount = 0
