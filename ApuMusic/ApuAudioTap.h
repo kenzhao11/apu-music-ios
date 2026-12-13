@@ -32,14 +32,10 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
 
 void ApuAudioTapRelease(MTAudioProcessingTapRef tap);
 
-/// build21: AVMutableAudioMixInputParameters 的 audioTap setter 在 Swift
-/// 层不可见、运行时 responds(to:) 在真机上返回 false（build19/20 tap
-/// 从未挂上）。由 ObjC 直接写属性，Swift 经此函数调用。
-void ApuSetAudioTap(AVMutableAudioMixInputParameters *params, MTAudioProcessingTapRef tap);
-
-/// 该 input 当前 tap 已处理的帧数（0 = 未挂 tap 或还没处理过）。测试断言
-/// 「真的挂上并在处理」用；生产首次 process 日志另行打。
-long long ApuAudioTapProcessedFramesForInput(AVMutableAudioMixInputParameters *params);
+/// build21: 该 tap 已处理的帧数（0 = 还没处理过）。测试断言「真的挂上并
+/// 在处理」用；生产首次 process 日志另行打。tap 由 audioMix 的 input
+/// 参数持有（Swift 直接读写 input.audioTap），此处只按引用查计数。
+long long ApuAudioTapProcessedFrames(MTAudioProcessingTapRef tap);
 
 #ifdef __cplusplus
 }

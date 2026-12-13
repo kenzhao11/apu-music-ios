@@ -336,12 +336,8 @@ void ApuAudioTapRelease(MTAudioProcessingTapRef tap) {
     if (tap) CFRelease(tap);
 }
 
-void ApuSetAudioTap(AVMutableAudioMixInputParameters *params, MTAudioProcessingTapRef tap) {
-    if (params) params.audioTap = tap;
-}
-
-long long ApuAudioTapProcessedFramesForInput(AVMutableAudioMixInputParameters *params) {
-    if (!params || !params.audioTap) return 0;
-    ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(params.audioTap);
+long long ApuAudioTapProcessedFrames(MTAudioProcessingTapRef tap) {
+    if (!tap) return 0;
+    ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(tap);
     return st ? st->processedFrames : 0;
 }

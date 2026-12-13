@@ -70,8 +70,12 @@ final class Build21TapMountTests: XCTestCase {
         }
         XCTAssertTrue(progressed, "item with mounted tap must actually play/process audio")
         if let input {
-            XCTAssertGreaterThan(ApuAudioTapProcessedFramesForInput(input), 0,
-                                 "tap process callback must actually run on the mounted tap (frames > 0)")
+            if #available(iOS 17.0, *), let mountedTap = input.audioTap {
+                XCTAssertGreaterThan(ApuAudioTapProcessedFrames(mountedTap), 0,
+                                     "tap process callback must actually run on the mounted tap (frames > 0)")
+            } else {
+                XCTFail("mounted tap must be readable back from the input parameters")
+            }
         }
     }
 
