@@ -1,5 +1,10 @@
 # iOS 已修复问题
 
+## build17 FM 池子打不开（真机 503 只剩 badServerResponse）
+- 目标/现象：build16 真机进 FM 显示「FM 池子暂时加载不了」。根因在服务端（D1 每日行读取额度耗尽被掩盖成 503，见 mhub-cloud REGRESSIONS 同日条目），本轮 App 端做韧性：失败不再静默。
+- 改动：`MusicAPI.fmPool()` 失败日志打出 HTTP 状态码和服务端 `code`（`fmErrorCode` 解析错误 body），成功打池子条数；新增 `FmPoolCache`——每次成功加载把整池（仅 `FmPoolTrack` 曲目+源平台/ID，模型无播放 URL 字段）存 UserDefaults，`Player.startFmIfNeeded` 加载失败时改用缓存池播并提示「已用上次缓存的 FM 池子」，无缓存才显示加载不了；FM 页在加载失败且不在 FM 播时加「重试」按钮（`FM重试按钮`，点后重走 `startFmIfNeeded`）；build 号 16→17。
+- 测试：新增 `ApuFmTests` 3 条（错误 body code 解析、池子缓存往返且无播放地址字段、可选字段为 null 可解码），未删/未改旧断言。本轮按派单不跑云端 CI、不推送；XCTest 与 build17 IPA 待推送打包时验证，真机出声≤3 秒/切歌≤1 秒/连切 20 首/锁屏须 Ken 装包后验。
+
 ## build16 FM（探索 tab 换 FM 全屏页，对齐网站版）
 - 目标/现象：底部「探索」tab（原先只是重复挂 HomeScreen 的占位）改为「FM」唱片图标，点入即全屏黑胶 FM 页；原探索页代码未删、只是不再挂 tab。
 - 实现：FM 复用同一 Player 单实例（`Player.fmActive`）。进 FM：未在播自动开播、已在播只续播当前曲不重开（`startFmIfNeeded`）；在曲库点歌走 `setQueue` 自动让权停 FM，不会双声。数据直接用网站 Worker：`GET /api/v1/fm/pool`（886 首池）转 Track、ephemeral `selected_id=tmp--<platform>--<encodeURIComponent(source)>`、`POST /api/v1/playbacks` quality=high；真洗牌一轮不重复、耗尽重洗且首曲避开刚播完的（`FmQueue`）；预取后 2 首（`fmPrefetched`）；单首 5 秒没出声看门狗跳过并 `POST /api/v1/fm/fail` 上报（解析失败/不可播同样上报，服务端移池后本地排除）；播完自动下一首（含锁屏/后台经既有 MPRemoteCommand 与 `ended()` 路径）。FM 请求短超时 8 秒（create/status/pool/fail/resolver 期限），普通播放仍 30 秒（问题23 不动）。
