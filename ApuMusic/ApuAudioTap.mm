@@ -281,7 +281,7 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
 
     MTAudioProcessingTapRef tap = NULL;
     OSStatus status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
-                                                 kMTAudioProcessingTapCreationFlag_PostProcess, &tap);
+                                                 kMTAudioProcessingTapCreationFlag_PostEffects, &tap);
     if (status != noErr || !tap) {
         free(st);
         return NULL;
