@@ -95,12 +95,11 @@ final class ApuAudioEffectTests: XCTestCase {
         var tap = AudioEffectTapFactory.makeTap(params: params(.studio, .headphone))
         XCTAssertNotNil(tap)
         guard let created = tap else { return }
-        let raw = Unmanaged.passUnretained(created).toOpaque()
-        _ = CFRetain(raw)
-        let before = CFGetRetainCount(raw)
+        _ = CFRetain(created)
+        let before = CFGetRetainCount(created)
         tap = nil
-        let after = CFGetRetainCount(raw)
-        CFRelease(raw)
+        let after = CFGetRetainCount(created)
+        CFRelease(created)
         XCTAssertEqual(after, before - 1, "ARC release must hand back the creation reference (takeRetainedValue)")
     }
 }
