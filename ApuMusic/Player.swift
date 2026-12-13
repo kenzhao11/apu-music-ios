@@ -37,6 +37,20 @@ final class PlaybackLyrics: ObservableObject {
     }
 }
 
+/// FM 无声看门狗的布防状态（与 Player.selection 对齐）：pause 会取消布防，
+/// play 只在「还没出声且本次选曲未布防」时重新布防——安装播放器时
+/// installPlayer 内部调 play 不得重置点播起算的 5 秒期限。
+struct FmSoundWatchdogState: Equatable {
+    private(set) var armedSelection: UUID?
+    mutating func arm(_ selection: UUID) { armedSelection = selection }
+    mutating func cancel() { armedSelection = nil }
+    mutating func consume(_ selection: UUID) { if armedSelection == selection { armedSelection = nil } }
+    func isArmed(for selection: UUID) -> Bool { armedSelection == selection }
+    func shouldRearmOnPlay(selection: UUID, startedPlaying: Bool) -> Bool {
+        !startedPlaying && armedSelection != selection
+    }
+}
+
 @MainActor
 final class Player: ObservableObject {
     @Published private(set) var current: Track?
@@ -94,6 +108,7 @@ final class Player: ObservableObject {
     private var fmPrefetched: [String: (playback: PreparedPlayback, time: ContinuousClock.Instant)] = [:]
     private var fmPrefetchInFlight = Set<String>()
     private var fmSoundWatchdog: Task<Void, Never>?
+    private var fmWatchdogState = FmSoundWatchdogState()
     private var fmLastReportedFailureID: String?
 
     init() {
@@ -144,10 +159,15 @@ final class Player: ObservableObject {
 
     // MARK: - FM
 
-    private func relinquishFm() {
-        fmActive = false
+    private func cancelFmSoundWatchdog() {
         fmSoundWatchdog?.cancel()
         fmSoundWatchdog = nil
+        fmWatchdogState.cancel()
+    }
+
+    private func relinquishFm() {
+        fmActive = false
+        cancelFmSoundWatchdog()
     }
 
     /// 进入 FM tab：已是 FM 且有当前曲时只续播/重试当前曲，绝不重开一轮；
@@ -212,12 +232,14 @@ final class Player: ObservableObject {
     /// 5 秒没出声就上报失败并跳过（从点播起算，解析时间也算在内）。
     private func armFmSoundWatchdog(selection selected: UUID, track: Track) {
         fmSoundWatchdog?.cancel()
-        guard fmActive else { return }
+        guard fmActive else { fmWatchdogState.cancel(); return }
+        fmWatchdogState.arm(selected)
         fmSoundWatchdog = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled, let self, self.selection == selected,
                   self.fmActive, self.current?.id == track.id,
                   !self.startedPlaying else { return }
+            self.fmWatchdogState.consume(selected)
             self.playbackMessage = "5 秒没出声，已跳过"
             self.reportFmFailure(track, reason: "no_sound_5s")
             self.advanceFm()
@@ -277,6 +299,9 @@ final class Player: ObservableObject {
         let selected = selection
         selectedAt = .now
         loggedStart = false
+        // 本次选曲的出声状态从零起算：上一首播过不能让本首的看门狗失效
+        // （解析超过 5 秒或暂态失败时仍须按时跳歌并上报）。
+        startedPlaying = false
         networkPlaybackRetries = 0
         activePlaybackTaskID = ""
         clearEngine()
@@ -393,7 +418,7 @@ final class Player: ObservableObject {
                 let playing = engine.timeControlStatus == .playing
                 Self.logger.info("playback queue stage=time-control status=\(engine.timeControlStatus.rawValue, privacy: .public) reason=\(String(describing: engine.reasonForWaitingToPlay), privacy: .public)")
                 if playing {
-                    self.fmSoundWatchdog?.cancel()
+                    self.cancelFmSoundWatchdog()
                     if !self.startedPlaying {
                         self.consecutiveFailures = 0
                         self.attemptedFailureIDs.removeAll()
@@ -553,7 +578,7 @@ final class Player: ObservableObject {
                 let duration = engine.currentItem?.duration.seconds ?? 0
                 let position = time.seconds.isFinite ? max(time.seconds, 0) : 0
                 if position > 0, !self.loggedStart {
-                    self.fmSoundWatchdog?.cancel()
+                    self.cancelFmSoundWatchdog()
                     self.loggedStart = true
                     let elapsed = self.selectedAt.duration(to: .now)
                     Self.logger.info("Selection to first playback progress: \(String(describing: elapsed), privacy: .public)")
@@ -580,12 +605,18 @@ final class Player: ObservableObject {
     func play() {
         if playbackFailed { prepareCurrent(); return }
         wantsPlayback = true
+        // 首次出声前暂停后恢复：看门狗已在 pause 取消，按这次恢复重新计时；
+        // 已出声过的歌曲恢复不布防，主动暂停期间也不计失败。
+        if fmActive, let current,
+           fmWatchdogState.shouldRearmOnPlay(selection: selection, startedPlaying: startedPlaying) {
+            armFmSoundWatchdog(selection: selection, track: current)
+        }
         guard engine != nil else { return }
         startEngine()
     }
     func pause() {
         wantsPlayback = false
-        fmSoundWatchdog?.cancel()  // 用户主动暂停不算“没出声失败”，不跳歌
+        cancelFmSoundWatchdog()  // 用户主动暂停不算“没出声失败”，不跳歌
         engine?.pause()
         if isPlaying { isPlaying = false }
         updateLockScreen()

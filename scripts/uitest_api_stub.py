@@ -28,13 +28,13 @@ PLAYLIST_DETAIL = {
     "id": "spotify-liked", "name": "Spotify 喜欢的歌曲", "cover": "",
     "items": [{**track, "status": "matched"} for track in TRACKS[:2]],
 }
+# 25 首互不重复的桩曲：UITest 连切 20 首须能按歌名断言一轮内不重复（
+# 旧 3 首池循环切 20 次必然重复，断言不了「20 首不重复」）。
 FM_POOL = [
-    {"spotify_id": "fm-spotify-1", "title": "Hello", "artist": "Adele", "album": "Hello",
-     "duration": 30, "cover": "", "platform": "tencent", "source_id": "002Il7Ya1tZ6UZ", "tier": "A"},
-    {"spotify_id": "fm-spotify-2", "title": "Skyfall", "artist": "Adele", "album": "Skyfall",
-     "duration": 30, "cover": "", "platform": "netease", "source_id": "35847388", "tier": "A"},
-    {"spotify_id": "fm-spotify-3", "title": "Rolling in the Deep", "artist": "Adele", "album": "21",
-     "duration": 30, "cover": "", "platform": "netease", "source_id": "artist-hello", "tier": "A"},
+    {"spotify_id": f"fm-spotify-{i}", "title": f"FM Song {i:02d}", "artist": "FM Tester",
+     "album": "FM", "duration": 30, "cover": "", "platform": "tencent",
+     "source_id": f"fm-src-{i}", "tier": "A"}
+    for i in range(1, 26)
 ]
 
 

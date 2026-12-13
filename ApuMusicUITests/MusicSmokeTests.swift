@@ -114,14 +114,24 @@ final class MusicSmokeTests: XCTestCase {
         let resumed = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
         wait(for: [resumed], timeout: 5)
 
-        // 连续切 20 首：不卡死、始终有播放控制（页内下一首 = 锁屏下一首同一路径）。
+        // 连续切 20 首：不卡死、始终有播放控制（页内下一首 = 锁屏下一首同一路径），
+        // 且按歌名断言 21 首（初始 + 20 次切）全不重复（桩池 25 首一轮不重复）。
         let next = app.buttons["FM下一首"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
+        let songTitle = app.staticTexts["FM歌曲名"]
+        XCTAssertTrue(songTitle.waitForExistence(timeout: 5))
+        var seenTitles = [songTitle.label]
         for _ in 0..<20 {
+            let previous = seenTitles.last ?? ""
             next.tap()
             let sounding = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
             wait(for: [sounding], timeout: 8)
+            let changed = expectation(for: NSPredicate(format: "label != %@", previous), evaluatedWith: songTitle)
+            wait(for: [changed], timeout: 5)
+            seenTitles.append(songTitle.label)
         }
+        XCTAssertEqual(seenTitles.count, 21)
+        XCTAssertEqual(Set(seenTitles).count, seenTitles.count, "连切出现重复歌曲: \(seenTitles)")
         XCTAssertTrue(app.staticTexts["阿噗FM"].exists)
 
         let record = app.descendants(matching: .any)["FM唱片"]

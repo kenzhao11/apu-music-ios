@@ -177,6 +177,7 @@ struct FmScreen: View {
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
+                .accessibilityIdentifier("FM歌曲名")
             Text(displayedTrack?.singer ?? player.current?.singer ?? "")
                 .font(.system(size: 15))
                 .foregroundStyle(Color.white.opacity(0.75))
@@ -290,6 +291,14 @@ private struct VinylDisc<Content: View>: UIViewRepresentable {
     }
 }
 
+/// CATransform3D 的 Z 轴旋转角：与 CATransform3DMakeRotation 同号
+/// （m21 存的是 -sin(rad)，直接 atan2(m21, m11) 会得到反向角，暂停冻结时会跳变）。
+enum FmDiscAngle {
+    static func angle(from transform: CATransform3D) -> Double {
+        atan2(-Double(transform.m21), Double(transform.m11))
+    }
+}
+
 private final class DiscHostingView: UIView {
     var hostingController: UIHostingController<AnyView>?
     private var spinning = false
@@ -320,6 +329,6 @@ private final class DiscHostingView: UIView {
 
     private func currentAngle() -> Double {
         let transform = layer.presentation()?.transform ?? layer.transform
-        return atan2(Double(transform.m21), Double(transform.m11))
+        return FmDiscAngle.angle(from: transform)
     }
 }

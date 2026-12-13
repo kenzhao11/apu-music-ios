@@ -1,3 +1,4 @@
+import QuartzCore
 import XCTest
 @testable import ApuMusic
 
@@ -55,6 +56,37 @@ final class ApuFmTests: XCTestCase {
             XCTAssertNotEqual(rebuilt.first?.id, "fm5")
             XCTAssertEqual(rebuilt.count, 20)
         }
+    }
+
+    func testFmDiscAngleMatchesMakeRotationSign() {
+        // 暂停冻结取角必须与 CATransform3DMakeRotation 同号：旧 atan2(m21, m11)
+        // 得到反向角（+60° 变 -60° 跳变）。
+        for angle in [0.0, 0.5, 1.047, -0.7, 2.5, -2.9] {
+            let transform = CATransform3DMakeRotation(CGFloat(angle), 0, 0, 1)
+            XCTAssertEqual(FmDiscAngle.angle(from: transform), angle, accuracy: 0.0001)
+        }
+    }
+
+    func testFmWatchdogRearmsOnPlayOnlyAfterPauseBeforeFirstSound() {
+        var state = FmSoundWatchdogState()
+        let selectionA = UUID()
+        let selectionB = UUID()
+        state.arm(selectionA)
+        XCTAssertTrue(state.isArmed(for: selectionA))
+        // 安装播放器时内部 play()：同一次选曲已布防，不重置点播起算的期限。
+        XCTAssertFalse(state.shouldRearmOnPlay(selection: selectionA, startedPlaying: false))
+        // pause 取消布防；首次出声前恢复须重新布防（重新计时 5 秒）。
+        state.cancel()
+        XCTAssertTrue(state.shouldRearmOnPlay(selection: selectionA, startedPlaying: false))
+        // 已出声过的歌曲暂停恢复不布防。
+        state.arm(selectionA)
+        XCTAssertFalse(state.shouldRearmOnPlay(selection: selectionA, startedPlaying: true))
+        // 切到新歌：新 selection 独立布防，上一首状态不残留。
+        state.arm(selectionB)
+        XCTAssertTrue(state.isArmed(for: selectionB))
+        XCTAssertFalse(state.isArmed(for: selectionA))
+        state.consume(selectionB)
+        XCTAssertFalse(state.isArmed(for: selectionB))
     }
 
     func testFmCreatePlaybackUsesEightSecondTimeoutNotThirty() async throws {
