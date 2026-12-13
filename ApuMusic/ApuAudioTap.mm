@@ -1,7 +1,16 @@
 #import "ApuAudioTap.h"
+#import <os/log.h>
 #import <stdlib.h>
 #import <string.h>
 #import <math.h>
+
+/// 音效日志：Console.app 里按 subsystem=ApuMusic / category=effect 过滤。
+/// build20 真机要求 tap 全生命周期可证：init/prepare/首次 process/apply
+/// 结果都在这里，privacy 全部 public，方便 Pinky 抓日志验收。
+static os_log_t ApuTapLog(void) {
+    static os_log_t log = os_log_create("ApuMusic", "effect");
+    return log;
+}
 
 #define AP_MAX_BANDS 12
 
@@ -23,6 +32,7 @@ typedef struct {
     double envLin;
     double lpState;
     double prevL, prevR;
+    int loggedFirstProcess;
 } ApuTapState;
 
 static double ApuDbToLin(double db) { return pow(10.0, db / 20.0); }
@@ -75,6 +85,10 @@ static double ApuRunBiquad(ApuBiquad *bi, double x) {
 static void ApuTapInit(MTAudioProcessingTapRef tap, void *clientInfo, void **tapStorage) {
     (void)tap;
     *tapStorage = clientInfo;
+    ApuTapState *st = (ApuTapState *)clientInfo;
+    os_log_info(ApuTapLog(), "tap init bands=%d makeupDB=%.1f widen=%.2f virtualBass=%.2f",
+                st ? st->bandCount : 0, st ? 20.0 * log10(st->makeupLin > 0 ? st->makeupLin : 1) : 0,
+                st ? st->widen : 0, st ? st->virtualBass : 0);
 }
 
 static void ApuTapPrepare(MTAudioProcessingTapRef tap, CMItemCount maxFrames,
@@ -91,6 +105,8 @@ static void ApuTapPrepare(MTAudioProcessingTapRef tap, CMItemCount maxFrames,
     st->envLin = 0;
     st->lpState = 0;
     st->prevL = st->prevR = 0;
+    st->loggedFirstProcess = 0;
+    os_log_info(ApuTapLog(), "tap prepare sampleRate=%.0f bands=%d maxFrames=%ld", format->mSampleRate, st->bandCount, (long)maxFrames);
 }
 
 static double ApuLimit(ApuTapState *st, double x) {
@@ -166,6 +182,11 @@ static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
     if (numberValidFrames) *numberValidFrames = validFrames;
     if (flagsOut) *flagsOut = (unsigned int)sourceFlags;
     if (validFrames <= 0) return;
+    if (!st->loggedFirstProcess) {
+        st->loggedFirstProcess = 1;
+        os_log_info(ApuTapLog(), "tap first process requested=%ld valid=%ld flags=%u channels=%u",
+                    numberFrames, (long)validFrames, sourceFlags, ApuListChannelCount(bufferListInOut));
+    }
     if ((flags & kMTAudioProcessingTapFlag_StartOfStream) || (sourceFlags & kMTAudioProcessingTapFlag_StartOfStream)) {
         // New/resumed stream: discard filter history so the first output
         // sample corresponds to the first source sample.
@@ -238,11 +259,29 @@ static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
     }
 }
 
+/// build20: 状态只在 finalize 释放。unprepare 之后同一个 tap 可能被再次
+/// prepare（seek、路由变化），旧实现在 unprepare 里 free 会让再 prepare
+/// 读写已释放内存；这里只重置瞬态状态，参数（bandCount/频点/增益）保留，
+/// prepare 时按新采样率重算系数。
 static void ApuTapUnprepare(MTAudioProcessingTapRef tap) {
     ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(tap);
-    if (st) {
-        free(st);
+    os_log_info(ApuTapLog(), "tap unprepare (state kept for re-prepare)");
+    if (!st) return;
+    for (int ch = 0; ch < 2; ch++) {
+        for (int b = 0; b < st->bandCount; b++) {
+            st->eq[ch][b].x1 = st->eq[ch][b].x2 = st->eq[ch][b].y1 = st->eq[ch][b].y2 = 0;
+        }
     }
+    st->envLin = 0;
+    st->lpState = 0;
+    st->prevL = st->prevR = 0;
+    st->loggedFirstProcess = 0;
+}
+
+static void ApuTapFinalize(MTAudioProcessingTapRef tap) {
+    ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(tap);
+    os_log_info(ApuTapLog(), "tap finalize (state freed)");
+    free(st);
 }
 
 MTAudioProcessingTapRef ApuAudioTapCreateFlat(
@@ -278,6 +317,7 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
     callbacks.prepare = ApuTapPrepare;
     callbacks.process = ApuTapProcess;
     callbacks.unprepare = ApuTapUnprepare;
+    callbacks.finalize = ApuTapFinalize;
 
     MTAudioProcessingTapRef tap = NULL;
     OSStatus status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
