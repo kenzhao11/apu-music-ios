@@ -103,23 +103,73 @@ static double ApuLimit(ApuTapState *st, double x) {
     return x;
 }
 
+static UInt32 ApuListChannelCount(const AudioBufferList *list) {
+    UInt32 total = 0;
+    for (UInt32 b = 0; b < list->mNumberBuffers; b++) total += list->mBuffers[b].mNumberChannels;
+    return total;
+}
+
+static BOOL ApuListIsInterleaved(const AudioBufferList *list) {
+    return list->mNumberBuffers == 1 && list->mBuffers[0].mNumberChannels > 1;
+}
+
+static float ApuReadChannelSample(const AudioBufferList *list, UInt32 channel, CMItemCount frame) {
+    if (ApuListIsInterleaved(list)) {
+        return ((const float *)list->mBuffers[0].mData)[frame * list->mBuffers[0].mNumberChannels + channel];
+    }
+    UInt32 acc = 0;
+    for (UInt32 b = 0; b < list->mNumberBuffers; b++) {
+        UInt32 n = list->mBuffers[b].mNumberChannels;
+        if (channel < acc + n) return ((const float *)list->mBuffers[b].mData)[frame * n + (channel - acc)];
+        acc += n;
+    }
+    return 0;
+}
+
+static void ApuWriteChannelSample(AudioBufferList *list, UInt32 channel, CMItemCount frame, float value) {
+    if (ApuListIsInterleaved(list)) {
+        ((float *)list->mBuffers[0].mData)[frame * list->mBuffers[0].mNumberChannels + channel] = value;
+        return;
+    }
+    UInt32 acc = 0;
+    for (UInt32 b = 0; b < list->mNumberBuffers; b++) {
+        UInt32 n = list->mBuffers[b].mNumberChannels;
+        if (channel < acc + n) {
+            // Planar buffers here carry one channel each; if a buffer were
+            // multi-channel planar-style, the channel offset is within it.
+            ((float *)list->mBuffers[b].mData)[frame * n + (channel - acc)] = value;
+            return;
+        }
+        acc += n;
+    }
+}
+
 static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
                           unsigned int flags, AudioBufferList *bufferListInOut,
                           long *numberValidFrames, unsigned int *flagsOut) {
     (void)flags;
-    if (numberValidFrames) *numberValidFrames = numberFrames;
-    if (flagsOut) *flagsOut = 0;
     ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(tap);
-    if (!st || !bufferListInOut || bufferListInOut->mNumberBuffers == 0) return;
-    UInt32 nBuffers = bufferListInOut->mNumberBuffers;
-    AudioBuffer *bufs = bufferListInOut->mBuffers;
-    int channels = 0;
-    for (UInt32 b = 0; b < nBuffers; b++) channels += bufs[b].mNumberChannels;
-    if (channels == 0) return;
-    int interleaved = (nBuffers == 1 && bufs[0].mNumberChannels > 1);
-    float *data0 = (float *)bufs[0].mData;
-    float *data1 = nBuffers > 1 ? (float *)bufs[1].mData : NULL;
-    if (!data0) return;
+    if (numberValidFrames) *numberValidFrames = 0;
+    if (flagsOut) *flagsOut = 0;
+    if (!st || !bufferListInOut || bufferListInOut->mNumberBuffers == 0 || numberFrames <= 0) return;
+    // The output buffer list arrives unfilled: the source frames must be
+    // pulled through MTAudioProcessingTapGetSourceAudio first. It fills
+    // bufferListInOut and reports how many frames were actually valid
+    // (may be fewer than requested at stream boundaries) plus the source
+    // flags (discontinuity/random), which we pass straight through.
+    AudioBufferList *sourceBufferList = NULL;
+    CMItemCount validFrames = 0;
+    MTAudioProcessingTapFlags sourceFlags = 0;
+    OSStatus status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut,
+                                                         &validFrames, &sourceBufferList, &sourceFlags);
+    if (status != noErr) return;
+    if (!sourceBufferList) sourceBufferList = bufferListInOut;
+    if (numberValidFrames) *numberValidFrames = validFrames;
+    if (flagsOut) *flagsOut = (unsigned int)sourceFlags;
+    if (validFrames <= 0) return;
+    UInt32 srcChannels = ApuListChannelCount(sourceBufferList);
+    UInt32 dstChannels = ApuListChannelCount(bufferListInOut);
+    if (srcChannels == 0 || dstChannels == 0) return;
 
     double sr = st->sampleRate > 0 ? st->sampleRate : 48000.0;
     double attackCoeff = exp(-1.0 / (st->attackMs * 0.001 * sr));
@@ -127,15 +177,11 @@ static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
     double lpCoeff = 1.0 - exp(-2.0 * M_PI * 250.0 / sr);
     double thrLin = pow(10.0, st->thresholdDB / 20.0);
 
-    for (CMItemCount i = 0; i < numberFrames; i++) {
-        double inL, inR;
-        if (interleaved) {
-            inL = data0[i * channels];
-            inR = channels > 1 ? data0[i * channels + 1] : inL;
-        } else {
-            inL = data0[i];
-            inR = data1 ? data1[i] : inL;
-        }
+    for (CMItemCount i = 0; i < validFrames; i++) {
+        // Read both channels before writing any: when the source list
+        // aliases the output list this keeps the sample swap safe.
+        double inL = ApuReadChannelSample(sourceBufferList, 0, i);
+        double inR = srcChannels > 1 ? ApuReadChannelSample(sourceBufferList, 1, i) : inL;
 
         double mid = (inL + inR) * 0.5;
         double vb = 0;
@@ -175,13 +221,8 @@ static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
         double fl = ApuLimit(st, outL * gain);
         double fr = ApuLimit(st, outR * gain);
 
-        if (interleaved) {
-            data0[i * channels] = (float)fl;
-            if (channels > 1) data0[i * channels + 1] = (float)fr;
-        } else {
-            data0[i] = (float)fl;
-            if (data1) data1[i] = (float)fr;
-        }
+        ApuWriteChannelSample(bufferListInOut, 0, i, (float)fl);
+        if (dstChannels > 1) ApuWriteChannelSample(bufferListInOut, 1, i, (float)fr);
     }
 }
 

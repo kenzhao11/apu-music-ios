@@ -516,7 +516,7 @@ final class Player: ObservableObject {
         if preferred == .lossless || preferred == .hires {
             do {
                 return try await PlaybackResolver.prepare(
-                    track: track, quality: preferred, statusTimeoutInterval: 4, readyDeadlineSeconds: 3)
+                    track: track, quality: preferred, createTimeoutInterval: 3, statusTimeoutInterval: 4, readyDeadlineSeconds: 3, overallDeadlineSeconds: 3)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 if (error as? PlaybackError)?.isUnplayable == true { throw error }

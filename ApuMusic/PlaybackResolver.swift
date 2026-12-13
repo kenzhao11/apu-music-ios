@@ -43,9 +43,24 @@ struct PreparedPlayback {
 enum PlaybackResolver {
     private static let logger = Logger(subsystem: "ApuMusic", category: "playback")
 
+    /// `overallDeadlineSeconds`, when set, bounds the WHOLE preparation
+    /// (create request + readiness wait) from entry: at expiry the
+    /// in-flight work is cancelled and URLError.timedOut is thrown, so a
+    /// slow create can never stretch a short budget (e.g. the lossless
+    /// 3-second start window falling back to high quality). When nil the
+    /// historical behaviour is kept: `readyDeadlineSeconds` bounds only
+    /// the wait stage after creation.
     static func prepare(track: Track, quality: PlaybackQuality = .siteQuality, forDownload: Bool = false,
                         createTimeoutInterval: TimeInterval = 30, statusTimeoutInterval: TimeInterval = 20,
-                        readyDeadlineSeconds: Int64 = 240) async throws -> PreparedPlayback {
+                        readyDeadlineSeconds: Int64 = 240, overallDeadlineSeconds: TimeInterval? = nil) async throws -> PreparedPlayback {
+        if let overallDeadlineSeconds {
+            let deadline = ContinuousClock.now + .seconds(overallDeadlineSeconds)
+            return try await withOverallDeadline(deadline) {
+                try await prepare(track: track, quality: quality, forDownload: forDownload,
+                                  createTimeoutInterval: min(createTimeoutInterval, overallDeadlineSeconds), statusTimeoutInterval: statusTimeoutInterval,
+                                  readyDeadlineSeconds: readyDeadlineSeconds, overallDeadlineSeconds: nil)
+            }
+        }
         let started = Date()
         let target = PlaybackTarget(track: track, quality: quality)
         let created = try await MusicAPI.createPlayback(target.request, timeoutInterval: createTimeoutInterval).task
@@ -61,6 +76,26 @@ enum PlaybackResolver {
         // One line per prepared playback, for on-device diagnosis.
         logger.info("selected_id=\(target.selectedId, privacy: .private) task=\(ready.id, privacy: .private) 音频已就绪")
         return PreparedPlayback(task: ready, audioURL: url)
+    }
+
+    /// Races `operation` against `deadline`: whichever finishes first
+    /// wins, the loser is cancelled. The timeout branch throws
+    /// URLError.timedOut, which callers treat like any other slow-start
+    /// failure (e.g. lossless falling back to high quality).
+    private static func withOverallDeadline<T>(_ deadline: ContinuousClock.Instant,
+                                               operation: @escaping () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                if remaining > .zero { try await Task.sleep(for: remaining) }
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw URLError(.timedOut) }
+            group.cancelAll()
+            return result
+        }
     }
 
     /// 网页 fm.js 的直连兜底：我们 Worker 的解析失败时，直接请求上游

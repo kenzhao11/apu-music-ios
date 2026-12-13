@@ -57,4 +57,31 @@ final class PlaybackTimeout23Tests: XCTestCase {
         XCTAssertEqual(DelayedPlaybackStub.requestCount, 1)
         XCTAssertEqual(DelayedPlaybackStub.observedTimeoutInterval, 30, accuracy: 0.001)
     }
+
+    /// 审核返修：无损 3 秒起播预算必须覆盖创建请求。服务端创建耗时
+    /// 6 秒时，prepare 必须在约 3 秒内超时（调用方据此降高品），
+    /// 而不是等默认 30 秒创建超时；创建请求的 timeoutInterval 也须为 3。
+    func testLosslessOverallBudgetCoversSlowCreate() async throws {
+        DelayedPlaybackStub.delay = 6
+        DelayedPlaybackStub.requestCount = 0
+        DelayedPlaybackStub.observedTimeoutInterval = 0
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DelayedPlaybackStub.self]
+        let original = MusicAPI.playbackSession
+        MusicAPI.playbackSession = URLSession(configuration: configuration)
+        defer { MusicAPI.playbackSession = original }
+
+        let track = Track(id: "slow-lossless", platform: "tencent", song: "慢冷无损", singer: "A",
+                          sourceId: "1", selectedId: "1")
+        let started = Date()
+        do {
+            _ = try await PlaybackResolver.prepare(
+                track: track, quality: .lossless, createTimeoutInterval: 3,
+                statusTimeoutInterval: 4, readyDeadlineSeconds: 3, overallDeadlineSeconds: 3)
+            XCTFail("slow create must exhaust the 3s overall budget, not succeed at 6s")
+        } catch {
+            XCTAssertLessThan(Date().timeIntervalSince(started), 5.5)
+            XCTAssertEqual(DelayedPlaybackStub.observedTimeoutInterval, 3, accuracy: 0.001)
+        }
+    }
 }
