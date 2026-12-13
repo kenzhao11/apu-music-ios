@@ -533,7 +533,7 @@ final class Player: ObservableObject {
                 Task { @MainActor in
                     guard let self, self.engine?.currentItem === item else { return }
                     if let event = item.errorLog()?.events.last {
-                        Self.logger.error("playback queue stage=item-error-log domain=\(event.errorDomain, privacy: .public) code=\(event.errorCode, privacy: .public) status=\(event.errorStatusCode, privacy: .public)")
+                        Self.logger.error("playback queue stage=item-error-log domain=\(event.errorDomain, privacy: .public) status=\(event.errorStatusCode, privacy: .public)")
                     }
                 }
             },
