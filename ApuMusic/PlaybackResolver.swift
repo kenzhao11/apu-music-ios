@@ -73,7 +73,7 @@ enum PlaybackResolver {
         let requestBody = PlaybackRequest(
             platform: track.platform,
             query: "\(track.song) \(track.singer)".trimmingCharacters(in: .whitespaces),
-            selectedId: track.sourceId,
+            selectedId: track.sourceId ?? track.id,
             quality: quality.rawValue,
             streamingMode: nil)
         var request = URLRequest(url: base.appendingPathComponent("api/v1/playbacks"), timeoutInterval: 8)
