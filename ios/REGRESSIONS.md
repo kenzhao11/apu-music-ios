@@ -1,5 +1,13 @@
 # iOS 已修复问题
 
+## build19 音质+音效（合并 FM 真机卡顿修复，累计 build18→19 一次交付）
+- 音质审计（`implementation-evidence/audio-audit/AUDIT.md`，5 首含《淘汰》×三档实测）：客户端 quality 参数原先不改变实际音频（服务端固定 high→low 阶梯）；实际封顶为源决定：QQ FLAC 921k、网易 MP3 320k、酷狗 128k、YT AAC 128k、Apple AAC 252k。网页与 App 请求逐字相同、无转码/响度标准化，AVAudioSession 为 .playback/.default。
+- 服务端（mhub-cloud 已上生产 3fd20e46）：/playbacks 按请求档位阶梯解析（lossless→high→low），返回实际 format/bitrate；非默认档位经 audio_url 的 ?q= 在 /audio 跳保持同档，默认 high 保持旧 URL 形状；zr.wiki 音频改 Worker 同域代理流式回传（不再 302 到海外），实测 QQ standard=MP3 319k、high=FLAC，首字节 ≤1.2s（curl --noproxy）。
+- App 音质：设置页音质三档（默认无损，UserDefaults 持久化），普通播放无损 3 秒起播不了自动降高品，FM 默认高品、5 秒看门狗超时先降标准档（服务端真给 320k/128k 文件）再跳歌，播放页与 FM 页显示实际音质小标（按已交付格式/码率）。
+- App 音效（`feat/audio-quality-effects`）：现有 AVPlayerItem 挂 MTAudioProcessingTap（C 实现：虚拟低音→EQ 级联→展宽/交叉馈送→链式压缩→限幅，峰值上限 ≤-1dBFS）；预设 录音室（默认）/温暖/全景/外放增强/低音增强/人声/自定义10段/关闭，每预设分外放版与耳机版，AVAudioSession 路由变化自动重挂；设置页切换+播放页/FM 页快捷按钮循环，参数持久化。离线样本（《淘汰》15s 每预设一份，峰值 ≤-1.2dBFS）与逐预设频响图在 `implementation-evidence/audio-audit/exports/`。
+- 并入的 FM 修复：会话启动时后台只配一次（主线程不再同步 setActive）；所有 item.duration 同步读取改异步加载（就绪后十几秒卡顿根因）；安装与 item 错误日志全量打点；Worker 解析失败直连 op.wiki 兜底；额度耗尽显示「服务繁忙」。
+- 测试：新增单元测试 `ApuAudioEffectTests` 7 条 + 看门狗降档/会话门/quota 文案等。模拟器全量 run 49100361771 success。打包 run 49100364854 success（artifact 自动命名 build19）→ 桌面 `ApuMusic-0.1.0-build19-unsigned.ipa` 3,206,383 字节 SHA256 `985881df…781b0` CRC 通过。待 Ken 真机验：四源出声/切歌/连切20/锁屏、每预设听感（尤其 tap 对 FLAC 是否生效、切换有无爆音），默认预设待 Ken 听样本后定。disc.fill 一条验收原文只有片段、代码中无此符号，若指具体图标显示问题请补截图定位。
+
 ## build18 FM 真机播不出来（停在「正在准备音频…」）：主线程同步 setActive 堵死播放
 - 现象：build17 真机进 FM，playbacks 已 completed、「音频已就绪」，之后无任何 AVPlayer 日志、进度 0:00，系统两次报 AVAudioSession Hang Risk（主线程同步 setCategory/setActive），界面不响应、axauditd 卡死；同时一个 62 字节 POST 503（即 `/fm/fail` 上报，撞当天 D1 额度耗尽，非根因）。
 - 根因：`Player.startEngine()` 每次 play 都在主线程同步调 `setCategory`+`setActive(true)`，激活可无限期阻塞主线程——item/播放状态观察者全被饿死，界面停在准备中。相对路径 `audio_url` 拼接本身正确（既有测试覆盖）。四源 curl 实测：QQ 返回 FLAC（约 24MB、302 到上游、Range 正常）、网易/酷狗 MP3、YT MP4；`quality` 参数 high/standard 实测返回同一音频，降档只能靠重新解析拿到新 URL。
