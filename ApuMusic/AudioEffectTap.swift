@@ -29,7 +29,10 @@ enum AudioEffectTapFactory {
                 }
             }
         }
-        return raw?.takeUnretainedValue()
+        // ApuAudioTapCreateFlat 遵循 Create 规则返回 +1 引用：用 takeRetainedValue
+        // 把创建引用转移给 ARC，ARC 释放时自动 CFRelease（走 unprepare 释放状态）；
+        // audioMix 的 inputParameters 会再 retain 一次，替换 audioMix 后旧 tap 才能回收。
+        return raw?.takeRetainedValue()
     }
 
     static func isBypass(_ params: EffectParams) -> Bool {
