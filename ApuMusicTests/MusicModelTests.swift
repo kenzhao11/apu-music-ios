@@ -561,6 +561,52 @@ final class MusicModelTests: XCTestCase {
         XCTAssertNil(rematched[1].playable)
     }
 
+    /// Production incident: one /collections/match request for a whole
+    /// playlist burned the Worker's per-request subrequest budget
+    /// within ~3 songs and the rest came back as false "not found".
+    /// Matching must go in small batches and retry deferred rows until
+    /// every row has a definite answer.
+    func testImportMatchAllBatchesAndRetriesDeferredRows() async throws {
+        let items = (1...9).map { ImportedItem(platform: "spotify", id: "t\($0)", song: "歌\($0)", singer: "歌手", duration: 200) }
+        var batchSizes: [Int] = []
+        var attempts: [String: Int] = [:]
+        var progress: [(Int, Int)] = []
+        let rows = try await PlaylistImporter.matchAll(items: items, onProgress: { progress.append(($0, $1)) }) { batch in
+            batchSizes.append(batch.count)
+            return batch.map { item in
+                let attempt = (attempts[item.id] ?? 0) + 1
+                attempts[item.id] = attempt
+                // First round only the first 3 distinct songs resolve;
+                // everything else is deferred (budget spent), then the
+                // retry round resolves them.
+                let resolved = attempt > 1 || Int(item.id.dropFirst())! <= 3
+                return MatchedImportItem(
+                    platform: "spotify", id: item.id, song: item.song, singer: item.singer,
+                    duration: item.duration,
+                    status: resolved ? "matched" : "deferred",
+                    candidates: resolved ? [ImportedCandidate(platform: "netease", id: "n" + item.id, song: item.song, singer: item.singer, duration: item.duration, cover: "")] : [])
+            }
+        }
+        XCTAssertTrue(batchSizes.allSatisfy { $0 <= PlaylistImporter.matchBatchSize }, "batch larger than limit: \(batchSizes)")
+        XCTAssertEqual(rows.count, 9)
+        XCTAssertEqual(rows.map { $0.id }, items.map { $0.id })
+        XCTAssertTrue(rows.allSatisfy { $0.status == "matched" })
+        XCTAssertEqual(progress.last?.0, 9)
+        XCTAssertEqual(progress.last?.1, 9)
+    }
+
+    func testImportMatchAllStopsWhenRowsStayDeferred() async throws {
+        let items = (1...3).map { ImportedItem(platform: "spotify", id: "t\($0)", song: "歌\($0)", singer: "歌手", duration: 200) }
+        var fetchCalls = 0
+        let rows = try await PlaylistImporter.matchAll(items: items) { batch in
+            fetchCalls += 1
+            return batch.map { MatchedImportItem(platform: "spotify", id: $0.id, song: $0.song, singer: $0.singer, duration: $0.duration, status: "deferred", candidates: []) }
+        }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows.allSatisfy { $0.status == "deferred" })
+        XCTAssertLessThan(fetchCalls, 20)
+    }
+
     /// The reviewer's build10 finding: `add` replaced an existing file for every
     /// caller. Only the explicit “重新下载” may do that; a first download, a
     /// background completion and the repair pass must leave a healthy file alone.

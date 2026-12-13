@@ -134,6 +134,20 @@ struct MatchedImportItem: Decodable {
     var status: String?
     var candidates: [ImportedCandidate]?
 
+    init(platform: String? = nil, id: String? = nil, song: String = "", singer: String = "",
+         album: String? = nil, duration: Double? = nil, cover: String? = nil,
+         status: String? = nil, candidates: [ImportedCandidate]? = nil) {
+        self.platform = platform
+        self.id = id
+        self.song = song
+        self.singer = singer
+        self.album = album
+        self.duration = duration
+        self.cover = cover
+        self.status = status
+        self.candidates = candidates
+    }
+
     enum CodingKeys: String, CodingKey { case platform, id, song, singer, album, duration, cover, status, candidates }
 
     init(from decoder: Decoder) throws {
@@ -215,17 +229,77 @@ enum PlaylistImporter {
         }
     }
 
-    static func buildPlaylist(collection: ImportedCollection) async throws -> ImportOutcome {
+    /// Songs per /collections/match request. One request cannot search
+    /// a whole playlist: each search fans out to several upstream
+    /// fetches and the Worker caps a request at ~50 subrequests, which
+    /// a 40-song single shot burns within the first ~3 songs (the rest
+    /// used to come back as false "not found" on production).
+    static let matchBatchSize = 4
+
+    /// Match every item in small batches, retrying rows the server
+    /// deferred （搜索失败/预算不足） in later rounds until all rows have
+    /// a definite answer or a full round makes no progress. Reports
+    /// resolved/total after each batch for the progress label.
+    static func matchAll(
+        items: [ImportedItem],
+        onProgress: ((Int, Int) -> Void)? = nil,
+        fetch: ([ImportedItem]) async throws -> [MatchedImportItem]
+    ) async throws -> [MatchedImportItem] {
+        guard !items.isEmpty else { return [] }
+        var rows: [MatchedImportItem?] = Array(repeating: nil, count: items.count)
+        var pending = Array(items.indices)
+        var stalls = 0
+        while !pending.isEmpty && stalls < 5 {
+            let roundStart = pending.count
+            var retry: [Int] = []
+            var cursor = 0
+            while cursor < pending.count {
+                let batchIdx = Array(pending[cursor..<min(cursor + matchBatchSize, pending.count)])
+                let batchRows = try await fetch(batchIdx.map { items[$0] })
+                var covered = Set<Int>()
+                for (position, row) in batchRows.enumerated() where position < batchIdx.count {
+                    let index = batchIdx[position]
+                    rows[index] = row
+                    covered.insert(index)
+                    if row.status == "deferred" { retry.append(index) }
+                }
+                for index in batchIdx where !covered.contains(index) {
+                    retry.append(index)
+                }
+                cursor += matchBatchSize
+                let done = rows.filter { $0 != nil && $0!.status != "deferred" }.count
+                onProgress?(done, items.count)
+            }
+            stalls = retry.count >= roundStart ? stalls + 1 : 0
+            pending = retry
+        }
+        return items.indices.map { index in
+            if let row = rows[index] { return row }
+            let item = items[index]
+            return MatchedImportItem(platform: item.platform, id: item.id, song: item.song, singer: item.singer, album: item.album, duration: item.duration, cover: item.cover, status: "deferred", candidates: [])
+        }
+    }
+
+    static func matchAll(
+        items: [ImportedItem],
+        onProgress: ((Int, Int) -> Void)? = nil
+    ) async throws -> [MatchedImportItem] {
+        try await matchAll(items: items, onProgress: onProgress) { batch in
+            try await match(items: batch).items
+        }
+    }
+
+    static func buildPlaylist(collection: ImportedCollection, onProgress: ((Int, Int) -> Void)? = nil) async throws -> ImportOutcome {
         let expected = try itemsForMatching(collection: collection)
         guard !expected.isEmpty else {
             throw PlaylistImportError.message("这个歌单是空的，没有可导入的歌曲")
         }
-        let response = try await match(items: expected)
+        let matchedRows = try await matchAll(items: expected, onProgress: onProgress)
         // Partial import: matched rows become playable tracks; rows without
         // a trustworthy candidate stay in the playlist as grey placeholders
         // (playable == false) that 「重新匹配」 can retry later. An import is
         // only refused when there is nothing at all to show.
-        let built = playlistTracks(from: response.items, fallbackCover: collection.cover)
+        let built = playlistTracks(from: matchedRows, fallbackCover: collection.cover)
         guard !built.tracks.isEmpty else {
             throw PlaylistImportError.message("这个歌单没有可导入的歌曲")
         }
@@ -389,8 +463,8 @@ enum PlaylistImporter {
         let items = missing.map {
             ImportedItem(platform: $0.platform, id: $0.sourceId ?? $0.id, song: $0.song, singer: $0.singer, album: $0.album, duration: $0.duration, cover: $0.cover)
         }
-        let response = try await match(items: items)
-        return applyRematch(to: existing, rows: response.items, fallbackCover: nil)
+        let rows = try await matchAll(items: items)
+        return applyRematch(to: existing, rows: rows, fallbackCover: nil)
     }
 
     private struct MatchRequest: Encodable {
@@ -422,6 +496,7 @@ struct PlaylistImportSheet: View {
     @State private var busy = false
     @State private var message = ""
     @State private var summary = ""
+    @State private var matchProgress = ""
 
     var body: some View {
         NavigationStack {
@@ -453,6 +528,13 @@ struct PlaylistImportSheet: View {
                 }
                 .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .opacity(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+
+                if busy && !matchProgress.isEmpty {
+                    Text(matchProgress)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("歌单导入进度")
+                }
 
                 if !message.isEmpty {
                     Text(message)
@@ -489,9 +571,12 @@ struct PlaylistImportSheet: View {
         busy = true
         message = ""
         summary = ""
+        matchProgress = ""
         do {
             let collection = try await PlaylistImporter.resolve(link: text)
-            let outcome = try await PlaylistImporter.buildPlaylist(collection: collection)
+            let outcome = try await PlaylistImporter.buildPlaylist(collection: collection) { done, total in
+                matchProgress = "已处理 \(done)/\(total) 首"
+            }
             onImported(outcome.playlist)
             let unmatched = outcome.playlist.tracks.filter { !$0.canPlay }
             var lines = ["导入 \(outcome.matched)/\(outcome.total) 首，\(unmatched.count) 首暂无音源。"]
@@ -510,5 +595,6 @@ struct PlaylistImportSheet: View {
             message = (error as? LocalizedError)?.errorDescription ?? "导入失败，请稍后重试"
         }
         busy = false
+        matchProgress = ""
     }
 }
