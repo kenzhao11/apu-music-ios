@@ -182,6 +182,9 @@ enum MusicAPI {
                 logger.info("playbacks stage=\(stage, privacy: .public) attempt=\(attempt + 1, privacy: .public) status=\(status, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
                 if let http = response.1 as? HTTPURLResponse,
                    [408, 429, 500, 502, 503, 504].contains(http.statusCode) {
+                    if fmErrorCode(from: response.0) == "d1_quota_exceeded" {
+                        throw NSError(domain: PlaybackFailure.quotaDomain, code: 503)
+                    }
                     throw URLError(.badServerResponse)
                 }
                 result = response
@@ -271,8 +274,13 @@ enum AudioCompleteness {
 }
 
 enum PlaybackFailure {
+    /// 服务端 D1 读额度耗尽（503 code=d1_quota_exceeded）专用错误域：
+    /// 界面显示「服务繁忙，稍后重试」而不是含糊的网络错误。
+    static let quotaDomain = "ApuMusicQuota"
+
     static func isNetwork(_ error: Error) -> Bool {
         let failure = error as NSError
+        if failure.domain == quotaDomain { return true }
         if failure.domain == NSURLErrorDomain {
             return [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet,
                     NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed,
@@ -285,6 +293,7 @@ enum PlaybackFailure {
     }
 
     static func message(_ error: Error) -> String {
+        if (error as NSError).domain == quotaDomain { return "服务繁忙，稍后重试。" }
         if let playback = error as? PlaybackError {
             switch playback {
             case .incomplete: return "这首歌只有试听片段，不能保存。"
