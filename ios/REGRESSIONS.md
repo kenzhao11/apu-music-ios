@@ -1,5 +1,10 @@
 # iOS 已修复问题
 
+## Spotify 导入整单只进前几首：分批匹配 + deferred 重试（分支 `fix/spotify-import-match`，随 build21 打包，未单独出包）
+- 症状：服务端上线后 Ken 在网站导入 40 首只进 6 首。Hark 定位为 Worker 单次请求子请求预算（免费版约 50 个 fetch）在一首多源搜索扇出下前 ~3 首烧光，其余被误报「没收录」；服务端已修预算与 deferred 分类并在预览整单验收（35 matched/5 review/0 missing，见 mhub REGRESSIONS）。
+- 修复：`PlaylistImporter.match` 不再整单一次发，新增 `matchAll`——每批 4 首（`matchBatchSize`）、deferred 行自动进入下一轮重试直到全部有确定结果或整轮无进展（stalls<5)、每批后回调已处理数；导入 sheet 显示「已处理 x/40 首」进度（accessibilityIdentifier「歌单导入进度」）。`rematch`（重新匹配灰行）改走同一分批路径。顺带补上 `MatchedImportItem` 的逐成员初始化（既有 rematch 测试引用了它，该分支从未编译过，build21 CI 会踩到）。
+- 测试：`MusicModelTests` 新增 `testImportMatchAllBatchesAndRetriesDeferredRows`（断言批大小≤4、deferred 重试后 9/9 matched、进度到 9/9）与 `testImportMatchAllStopsWhenRowsStayDeferred`（持续 deferred 时有限轮退出、结果行保留 deferred）。本机 Windows 无 Xcode，XCTest 未运行，随 build21 在 Mac/GitHub CI 补跑；真机由 Hark 的 Pinky 验收。
+
 ## build17 Spotify 导入部分成功：未匹配行灰色保留 + 重新匹配（分支 `fix/spotify-import-match`，基于 origin/main build16）
 - 症状：40 首华语新歌歌单导入时英文歌手名/繁体长后缀行大面积 missing 且被直接丢弃，用户看不到是哪首、无法重试；与后端契约不一致时整单停。
 - 修复（后端规则在 mhub `src/import-match.js`，两端共用判档）：`PlaylistImporter.playlistTracks` 逐行保留——matched 行照旧取第一候选，未匹配行以 `playable=false`+`status=missing/review/deferred` 灰色占位行留在歌单原位（`TrackRow` 既有 0.45 透明度 + 新增「暂无音源」字样，队列自动跳过不可播行）；导入摘要改为「导入 X/Y 首，Z 首暂无音源」并逐首列名。歌单页新增「重新匹配」按钮（`重新匹配按钮`，仅有灰行时出现）：只对灰行重跑 match，`applyRematch` 按源 ID 原位替换 newly matched 行、其余不动，结果回写本地歌单。build 号 16→17（注：同机另一分支 build19 在跑，本分支基于 origin/main 独立 worktree，合并时版本号需再对齐）。
