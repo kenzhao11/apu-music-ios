@@ -1,0 +1,37 @@
+{
+  "studio": {
+    "peak_dbfs": -2.4,
+    "rms": 0.1399,
+    "file": "taotai_studio_speaker.wav"
+  },
+  "warm": {
+    "peak_dbfs": -2.95,
+    "rms": 0.1274,
+    "file": "taotai_warm_speaker.wav"
+  },
+  "panorama": {
+    "peak_dbfs": -2.4,
+    "rms": 0.1584,
+    "file": "taotai_panorama_speaker.wav"
+  },
+  "speakerBoost": {
+    "peak_dbfs": -1.2,
+    "rms": 0.2775,
+    "file": "taotai_speakerBoost_speaker.wav"
+  },
+  "bass": {
+    "peak_dbfs": -1.2,
+    "rms": 0.1955,
+    "file": "taotai_bass_speaker.wav"
+  },
+  "vocal": {
+    "peak_dbfs": -3.58,
+    "rms": 0.1126,
+    "file": "taotai_vocal_speaker.wav"
+  },
+  "off": {
+    "peak_dbfs": -3.19,
+    "rms": 0.102,
+    "file": "taotai_off_speaker.wav"
+  }
+}
