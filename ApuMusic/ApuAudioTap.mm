@@ -152,21 +152,33 @@ static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
     if (numberValidFrames) *numberValidFrames = 0;
     if (flagsOut) *flagsOut = 0;
     if (!st || !bufferListInOut || bufferListInOut->mNumberBuffers == 0 || numberFrames <= 0) return;
-    // The output buffer list arrives unfilled: the source frames must be
-    // pulled through MTAudioProcessingTapGetSourceAudio first. It fills
-    // bufferListInOut and reports how many frames were actually valid
-    // (may be fewer than requested at stream boundaries) plus the source
-    // flags (discontinuity/random), which we pass straight through.
-    AudioBufferList *sourceBufferList = NULL;
+    // The output buffer list arrives unfilled (mData pointers NULL): the
+    // source frames must be pulled via MTAudioProcessingTapGetSourceAudio,
+    // which fills bufferListInOut in place and reports the frames actually
+    // provided (may be fewer than requested near stream/boundary ends)
+    // plus source flags (StartOfStream after a discontinuity, EndOfStream
+    // at the end), which we pass straight through on flagsOut.
     CMItemCount validFrames = 0;
     MTAudioProcessingTapFlags sourceFlags = 0;
     OSStatus status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut,
-                                                         &validFrames, &sourceBufferList, &sourceFlags);
+                                                         &sourceFlags, NULL, &validFrames);
     if (status != noErr) return;
-    if (!sourceBufferList) sourceBufferList = bufferListInOut;
     if (numberValidFrames) *numberValidFrames = validFrames;
     if (flagsOut) *flagsOut = (unsigned int)sourceFlags;
     if (validFrames <= 0) return;
+    if ((flags & kMTAudioProcessingTapFlag_StartOfStream) || (sourceFlags & kMTAudioProcessingTapFlag_StartOfStream)) {
+        // New/resumed stream: discard filter history so the first output
+        // sample corresponds to the first source sample.
+        for (int ch = 0; ch < 2; ch++) {
+            for (int b = 0; b < st->bandCount; b++) {
+                st->eq[ch][b].x1 = st->eq[ch][b].x2 = st->eq[ch][b].y1 = st->eq[ch][b].y2 = 0;
+            }
+        }
+        st->envLin = 0;
+        st->lpState = 0;
+        st->prevL = st->prevR = 0;
+    }
+    AudioBufferList *sourceBufferList = bufferListInOut;
     UInt32 srcChannels = ApuListChannelCount(sourceBufferList);
     UInt32 dstChannels = ApuListChannelCount(bufferListInOut);
     if (srcChannels == 0 || dstChannels == 0) return;
