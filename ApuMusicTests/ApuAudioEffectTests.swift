@@ -89,17 +89,18 @@ final class ApuAudioEffectTests: XCTestCase {
 
     /// 回归（审核二轮）：makeTap 用 takeUnretainedValue 取出创建引用时没人平衡
     /// MTAudioProcessingTapCreate 的 +1，每次切预设/路由都漏一个 tap 且其状态
-    /// 永不经 unprepare 释放。钉住所有权转移：测试自己 CFRetain 托住对象后，
-    /// Swift 引用置 nil 必须让 retain count 恰好降 1（创建引用随 ARC 释放）。
+    /// 永不经 unprepare 释放。钉住所有权转移：用第二个强引用托住 tap 后，第一个
+    /// Swift 引用置 nil 必须让 retain count 恰好降 1（创建引用随 ARC 释放）；
+    /// 若只有借来的引用，置 nil 不减计数、创建引用泄漏。
     func testMakeTapTransfersCreationOwnershipToARC() {
         var tap = AudioEffectTapFactory.makeTap(params: params(.studio, .headphone))
         XCTAssertNotNil(tap)
-        guard let created = tap else { return }
-        _ = CFRetain(created)
-        let before = CFGetRetainCount(created)
+        var holder = tap
+        guard let held = holder else { return }
+        let before = CFGetRetainCount(held)
         tap = nil
-        let after = CFGetRetainCount(created)
-        CFRelease(created)
+        let after = CFGetRetainCount(held)
+        holder = nil
         XCTAssertEqual(after, before - 1, "ARC release must hand back the creation reference (takeRetainedValue)")
     }
 }
