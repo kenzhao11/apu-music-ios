@@ -84,6 +84,18 @@ final class Player: ObservableObject {
     private var station = ""
     private var lockScreenArtwork: MPMediaItemArtwork?
 
+    // MARK: - FM mode (shared single player, exactly like the website)
+    /// True while the queue is the FM shuffle queue. Any library pick via
+    /// `setQueue` relinquishes FM, so only one owner ever sounds.
+    @Published private(set) var fmActive = false
+    @Published private(set) var fmPoolCount = 0
+    private var fmPool: [Track] = []
+    private var fmDisabledIDs = Set<String>()
+    private var fmPrefetched: [String: (playback: PreparedPlayback, time: ContinuousClock.Instant)] = [:]
+    private var fmPrefetchInFlight = Set<String>()
+    private var fmSoundWatchdog: Task<Void, Never>?
+    private var fmLastReportedFailureID: String?
+
     init() {
         MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in Task { await self?.play() }; return .success }
         MPRemoteCommandCenter.shared().pauseCommand.addTarget { [weak self] _ in Task { await self?.pause() }; return .success }
@@ -117,6 +129,8 @@ final class Player: ObservableObject {
     }
 
     func setQueue(_ tracks: [Track], start: Track) {
+        // A library pick takes the player over: FM stops (single instance).
+        relinquishFm()
         attemptedFailureIDs.removeAll()
         playbackQueue = PlaybackQueue(tracks: tracks, startingAt: start, excluding: unavailableTrackIDs)
         queue = playbackQueue.tracks
@@ -126,6 +140,124 @@ final class Player: ObservableObject {
             return
         }
         prepareCurrent()
+    }
+
+    // MARK: - FM
+
+    private func relinquishFm() {
+        fmActive = false
+        fmSoundWatchdog?.cancel()
+        fmSoundWatchdog = nil
+    }
+
+    /// 进入 FM tab：已是 FM 且有当前曲时只续播/重试当前曲，绝不重开一轮；
+    /// 否则加载池子、洗牌开播（替换正在播的普通队列，同一播放实例）。
+    func startFmIfNeeded() async {
+        if fmActive, current != nil {
+            if playbackFailed { prepareCurrent() } else if !isPlaying { play() }
+            return
+        }
+        if fmPool.isEmpty {
+            playbackMessage = "正在加载 FM…"
+            playbackFailed = false
+            do {
+                fmPool = try await MusicAPI.fmPool().map(\.asTrack)
+                fmPoolCount = fmPool.count
+            } catch {
+                playbackMessage = "FM 池子暂时加载不了"
+                playbackFailed = true
+                Self.logger.error("FM pool load failed: \(String(reflecting: error as NSError), privacy: .private)")
+                return
+            }
+            guard !fmPool.isEmpty else {
+                playbackMessage = "FM 池子是空的"
+                return
+            }
+        }
+        beginFmRound(avoidingFirstID: nil)
+    }
+
+    private func beginFmRound(avoidingFirstID: String?) {
+        let shuffled = FmQueue.shuffledPool(
+            fmPool,
+            excluding: fmDisabledIDs.union(unavailableTrackIDs),
+            avoidingFirstID: avoidingFirstID)
+        guard let first = shuffled.first else {
+            playbackMessage = "FM 池子是空的"
+            playbackFailed = true
+            return
+        }
+        fmActive = true
+        shuffled = false
+        repeatMode = 0
+        station = ""
+        attemptedFailureIDs.removeAll()
+        playbackQueue = PlaybackQueue(tracks: shuffled, startingAt: first, excluding: unavailableTrackIDs)
+        queue = playbackQueue.tracks
+        currentIndex = playbackQueue.index
+        prepareCurrent()
+    }
+
+    private func advanceFm() {
+        if playbackQueue.advance(repeatsPlaylist: false) != nil {
+            queue = playbackQueue.tracks
+            currentIndex = playbackQueue.index
+            prepareCurrent()
+            return
+        }
+        // 本轮播完：整池重洗牌，首曲不与刚播完的相同（与网站一致）。
+        beginFmRound(avoidingFirstID: current?.id)
+    }
+
+    /// 5 秒没出声就上报失败并跳过（从点播起算，解析时间也算在内）。
+    private func armFmSoundWatchdog(selection selected: UUID, track: Track) {
+        fmSoundWatchdog?.cancel()
+        guard fmActive else { return }
+        fmSoundWatchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, self.selection == selected,
+                  self.fmActive, self.current?.id == track.id,
+                  self.wantsPlayback, !self.startedPlaying else { return }
+            self.playbackMessage = "5 秒没出声，已跳过"
+            self.reportFmFailure(track, reason: "no_sound_5s")
+            self.advanceFm()
+        }
+    }
+
+    private func reportFmFailure(_ track: Track, reason: String) {
+        guard fmLastReportedFailureID != track.id else { return }
+        fmLastReportedFailureID = track.id
+        let spotifyID = track.id
+        Task { [weak self] in
+            let enabled = await MusicAPI.reportFmFailure(spotifyID: spotifyID, reason: reason)
+            guard let self, enabled == false else { return }
+            self.fmDisabledIDs.insert(spotifyID)
+        }
+    }
+
+    /// FM 预取后 2 首：保持解析就绪，切歌即可出声。
+    private func prefetchFmTracks() {
+        guard fmActive else { return }
+        for offset in 1...2 {
+            let candidateIndex = currentIndex + offset
+            guard playbackQueue.tracks.indices.contains(candidateIndex) else { continue }
+            let track = playbackQueue.tracks[candidateIndex]
+            guard track.canPlay, !isUnavailable(track) else { continue }
+            let key = Self.cacheKey(track: track)
+            if let cached = fmPrefetched[key], cached.time.duration(to: .now) < .seconds(120) { continue }
+            if let cached = prefetched, cached.key == key { continue }
+            guard !fmPrefetchInFlight.contains(key) else { continue }
+            fmPrefetchInFlight.insert(key)
+            Task { [weak self] in
+                guard let self else { return }
+                let prepared = try? await PlaybackResolver.prepare(
+                    track: track, createTimeoutInterval: 8,
+                    statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
+                self.fmPrefetchInFlight.remove(key)
+                guard let prepared, self.fmActive else { return }
+                self.fmPrefetched[key] = (prepared, .now)
+            }
+        }
     }
 
     private func prepareCurrent() {
@@ -159,6 +291,7 @@ final class Player: ObservableObject {
         lockScreenArtwork = nil
         updateLockScreen()
         loadLyrics(track, selection: selected)
+        armFmSoundWatchdog(selection: selected, track: track)
         artworkRequest = Task { [weak self] in await self?.loadLockScreenArtwork(for: track, selection: selected) }
         if let local = DownloadStore.localURL(for: track) {
             installPlayer(source: local)
@@ -166,6 +299,7 @@ final class Player: ObservableObject {
             resolveAudio(for: track, selection: selected)
         }
         prefetchNextTrack()
+        prefetchFmTracks()
     }
 
     /// One request for the matched row, exactly like the website. No second
@@ -183,9 +317,17 @@ final class Player: ObservableObject {
             defer { switchHint.cancel() }
             do {
                 let prepared: PreparedPlayback
-                if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < .seconds(120) {
+                if self.fmActive, let cached = self.fmPrefetched.removeValue(forKey: key),
+                   cached.time.duration(to: .now) < .seconds(120) {
+                    prepared = cached.playback
+                } else if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < .seconds(120) {
                     prefetched = nil
                     prepared = cached.playback
+                } else if self.fmActive {
+                    // FM 短超时、单次尝试：不沿用普通播放的 30 秒与重试，5 秒看门狗兜底跳歌。
+                    prepared = try await PlaybackResolver.prepare(
+                        track: track, createTimeoutInterval: 8,
+                        statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
                 } else {
                     prepared = try await Self.prepareWithBoundedRetries(track)
                 }
@@ -251,10 +393,12 @@ final class Player: ObservableObject {
                 let playing = engine.timeControlStatus == .playing
                 Self.logger.info("playback queue stage=time-control status=\(engine.timeControlStatus.rawValue, privacy: .public) reason=\(String(describing: engine.reasonForWaitingToPlay), privacy: .public)")
                 if playing {
+                    self.fmSoundWatchdog?.cancel()
                     if !self.startedPlaying {
                         self.consecutiveFailures = 0
                         self.attemptedFailureIDs.removeAll()
                         self.prefetchNextTrack()
+                        self.prefetchFmTracks()
                     }
                     self.startedPlaying = true
                     self.startupTimeout?.cancel()
@@ -363,6 +507,9 @@ final class Player: ObservableObject {
             playbackMessage = "无法播放当前歌曲"
         }
         Self.logger.error("Playback failed: \(String(reflecting: error as NSError), privacy: .private)")
+        if fmActive, let current, definitive || skipToNext {
+            reportFmFailure(current, reason: definitive ? "unplayable" : "playback_failed")
+        }
         updateLockScreen()
         if definitive {
             if let current {
@@ -385,6 +532,10 @@ final class Player: ObservableObject {
             guard let self, self.selection == selected else { return }
             guard self.consecutiveFailures == failureCount else { return }
             guard self.playbackQueue.advanceAfterFailure(attemptedIDs: self.attemptedFailureIDs) != nil else {
+                if self.fmActive {
+                    self.beginFmRound(avoidingFirstID: self.current?.id)
+                    return
+                }
                 self.wantsPlayback = false
                 self.playbackMessage = "无法播放当前歌曲"
                 return
@@ -402,6 +553,7 @@ final class Player: ObservableObject {
                 let duration = engine.currentItem?.duration.seconds ?? 0
                 let position = time.seconds.isFinite ? max(time.seconds, 0) : 0
                 if position > 0, !self.loggedStart {
+                    self.fmSoundWatchdog?.cancel()
                     self.loggedStart = true
                     let elapsed = self.selectedAt.duration(to: .now)
                     Self.logger.info("Selection to first playback progress: \(String(describing: elapsed), privacy: .public)")
@@ -447,6 +599,10 @@ final class Player: ObservableObject {
     }
     func next() async {
         guard !queue.isEmpty else { return }
+        if fmActive {
+            advanceFm()
+            return
+        }
         if shuffled {
             guard let randomIndex = playbackQueue.tracks.indices.filter({ playbackQueue.tracks[$0].canPlay }).randomElement(),
                   playbackQueue.advance(shuffledIndex: randomIndex) != nil else { pause(); return }
@@ -501,6 +657,7 @@ final class Player: ObservableObject {
     }
 
     private func ended() async {
+        if fmActive { await next(); return }
         if repeatMode == 2 { seek(to: 0); play() }
         else if currentIndex + 1 < queue.count || repeatMode == 1 { await next() }
         else { pause() }
@@ -525,7 +682,7 @@ final class Player: ObservableObject {
     }
 
     private func prefetchNextTrack() {
-        guard !shuffled, repeatMode != 2 else { return }
+        guard !fmActive, !shuffled, repeatMode != 2 else { return }
         var previewQueue = playbackQueue
         guard let next = previewQueue.advance(repeatsPlaylist: repeatMode == 1),
               next.id != current?.id, !isUnavailable(next) else { return }
