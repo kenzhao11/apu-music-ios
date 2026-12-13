@@ -1,6 +1,10 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /// Creates an MTAudioProcessingTap implementing the preset chain:
 /// virtual bass -> EQ biquads -> stereo widen / crossfeed -> linked
 /// compressor with makeup -> limiter (ceiling in dBFS, callers keep <= -1).
@@ -24,3 +28,7 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
     double ceilingDB);
 
 void ApuAudioTapRelease(MTAudioProcessingTapRef tap);
+
+#ifdef __cplusplus
+}
+#endif
