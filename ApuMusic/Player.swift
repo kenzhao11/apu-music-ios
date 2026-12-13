@@ -217,7 +217,7 @@ final class Player: ObservableObject {
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled, let self, self.selection == selected,
                   self.fmActive, self.current?.id == track.id,
-                  self.wantsPlayback, !self.startedPlaying else { return }
+                  !self.startedPlaying else { return }
             self.playbackMessage = "5 秒没出声，已跳过"
             self.reportFmFailure(track, reason: "no_sound_5s")
             self.advanceFm()
@@ -585,6 +585,7 @@ final class Player: ObservableObject {
     }
     func pause() {
         wantsPlayback = false
+        fmSoundWatchdog?.cancel()  // 用户主动暂停不算“没出声失败”，不跳歌
         engine?.pause()
         if isPlaying { isPlaying = false }
         updateLockScreen()
