@@ -51,10 +51,9 @@ final class Build21TapMountTests: XCTestCase {
         XCTAssertNotNil(item.audioMix, "audioMix must be set after a successful apply")
         let input = item.audioMix?.inputParameters.first
         XCTAssertNotNil(input, "audioMix must carry the tap input parameters")
-        if let input {
-            let tap = input.value(forKeyPath: "audioTapProcessor")
-            XCTAssertNotNil(tap, "input parameters must actually hold the MTAudioProcessingTap")
-        }
+        // 注：audioTapProcessor 属性非 KVC 合规，直接 value(forKey:) 会抛
+        // NSUnknownKeyException 崩宿主（run 49132951907 实证）；可读回断言
+        // 走下面的 Swift 属性读取，不再用 KVC。
 
         let player = AVPlayer(playerItem: item)
         player.volume = 0
