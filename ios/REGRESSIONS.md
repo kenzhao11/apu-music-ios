@@ -1,5 +1,14 @@
 # iOS 已修复问题
 
+## build16 FM（探索 tab 换 FM 全屏页，对齐网站版）
+- 目标/现象：底部「探索」tab（原先只是重复挂 HomeScreen 的占位）改为「FM」唱片图标，点入即全屏黑胶 FM 页；原探索页代码未删、只是不再挂 tab。
+- 实现：FM 复用同一 Player 单实例（`Player.fmActive`）。进 FM：未在播自动开播、已在播只续播当前曲不重开（`startFmIfNeeded`）；在曲库点歌走 `setQueue` 自动让权停 FM，不会双声。数据直接用网站 Worker：`GET /api/v1/fm/pool`（886 首池）转 Track、ephemeral `selected_id=tmp--<platform>--<encodeURIComponent(source)>`、`POST /api/v1/playbacks` quality=high；真洗牌一轮不重复、耗尽重洗且首曲避开刚播完的（`FmQueue`）；预取后 2 首（`fmPrefetched`）；单首 5 秒没出声看门狗跳过并 `POST /api/v1/fm/fail` 上报（解析失败/不可播同样上报，服务端移池后本地排除）；播完自动下一首（含锁屏/后台经既有 MPRemoteCommand 与 `ended()` 路径）。FM 请求短超时 8 秒（create/status/pool/fail/resolver 期限），普通播放仍 30 秒（问题23 不动）。
+- 界面：模糊封面背景（GeometryReader 限尺寸）+压暗、黑胶 Core Animation 旋转（暂停冻结当前角度、恢复续转）、唱针落/抬、切歌 580ms 独立时序（抬针150→滑出140→滑入140→落针150，音频立即切不被动画拖慢）、歌名/歌手/进度/播放暂停/下一首、点唱片切歌词视图（无歌词不切，用既有歌词接口与 `PlayingLyrics`）。
+- 验证中顺带修的既有问题（均未改断言）：容器 `accessibilityIdentifier` 覆盖全部子元素 id（搜索输入框 搜索页面、歌词播放控制 全屏歌词、FM 页 FM页面 全员同 id）——搜索页移除该 id、歌词页 id 移到背景 Color、FM 页根容器不挂 id；迷你播放条元素类型 Other→Button 且 id 对齐既有测试期望「打开迷你播放器」；`hotListNotice` 两处文案与既有测试/艺人页内联文案对齐；`validate_screenshots.py` 适配嵌套 manifest 与 `ApuMusic-<页>_0_<UUID>.png` 命名；UITest 桩 wav 改 300 秒整曲（60 秒桩会被试听检测拒），home 测试下滑起点从状态栏（0.02）移到 sheet 顶栏（0.08）。以上既有失败在 base 上因 XCTest 从未运行而潜伏。
+- 测试：新增 `ApuFmTests` 6 条（池子解码/ephemeral 编码/洗牌不重复/重洗避首重复/8 秒超时）与 UITest `testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics`（进 FM、出声、暂停/恢复、连切 20 首、点唱片歌词，截图 FM入口/FM播放中/FM暂停中/FM歌词视图 在 `implementation-evidence/build16-fm/`）。模拟器全量 run：49071514441 编译失败(2处)、49072577677 7 失败、49074285418 剩1、49075555905 剩1、49076708614 测试全过但截图校验脚本失败、49077867201 **success（68/68，含既有全部用例）**。
+- 打包：ios-package-only run 49078940852 success（headSha=17ac2e9），`build16-package/ApuMusic-0.1.0-build16-unsigned.ipa` 3,132,481 字节，SHA256 `2c6bb90a3731fb064ed3d6d462df5cec53698c47e42e64716dd9e53819b5a433`，CRC 通过，包内 `fr.kdns.kenmusic.apu`/0.1.0/build16，未签名。
+- 未验证（待 Ken 真机，Sideloadly 装 build16）：锁屏/控制中心按钮与后台自动下一首的真机表现、真实网络下首次出声≤3 秒/切歌≤1 秒与连续 20 首不重复的真机手感（模拟器为本地桩，只证明流程与 UI）。审核通过后才合 main。
+
 ## build15 问题23（播放超时对齐后端 20s）
 - 现象：后端问题22已把单次播放预算改成 20 秒且冷门歌会并行换源，POST /playbacks 同步等解析完才返回；iOS create 仍是 12 秒 timeoutInterval，换源慢时 App 先超时。
 - 修复：Models.swift createPlayback 改 30 秒（状态轮询保持 20 秒）；Player 等待超过 5 秒且仍在「正在准备音频…」时改为「正在换音源…」；新增 `PlaybackTimeout23Tests`（URLProtocol 延迟 18 秒模拟后端换源，断言成功且 timeoutInterval=30）。
