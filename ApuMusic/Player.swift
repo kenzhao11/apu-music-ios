@@ -133,6 +133,9 @@ final class Player: ObservableObject {
     @Published private(set) var qualityTier: PlaybackQuality = AudioPreferences.qualityTier
     @Published private(set) var currentQualityLabel: String = "无损"
     private var routeChangeObserver: NSObjectProtocol?
+    /// 异步加载到的 item 时长（绝不在主线程同步读 item.duration——远程
+    /// 资产的同步时长加载会堵住主线程，真机上就是「就绪后十几秒卡顿」）。
+    private var loadedItemDuration: Double = 0
     private var fmPool: [Track] = []
     private var fmDisabledIDs = Set<String>()
     private var fmPrefetched: [String: (playback: PreparedPlayback, time: ContinuousClock.Instant)] = [:]
@@ -363,7 +366,7 @@ final class Player: ObservableObject {
             guard let self else { return }
             do {
                 let prepared = try await PlaybackResolver.prepare(
-                    track: track, quality: self.qualityTier.lowered(),
+                    track: track, quality: .standard,
                     createTimeoutInterval: 8, statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
                 guard self.selection == selected, self.fmActive, self.current?.id == track.id else { return }
                 self.activePlaybackTaskID = prepared.task.id
@@ -406,7 +409,7 @@ final class Player: ObservableObject {
             Task { [weak self] in
                 guard let self else { return }
                 let prepared = try? await PlaybackResolver.prepare(
-                    track: track, quality: self.qualityTier, createTimeoutInterval: 8,
+                    track: track, quality: .high, createTimeoutInterval: 8,
                     statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
                 self.fmPrefetchInFlight.remove(key)
                 guard let prepared, self.fmActive else { return }
@@ -485,7 +488,7 @@ final class Player: ObservableObject {
                     // FM 短超时：Worker 解析失败先直连 music.op.wiki 兜底（与网页一致）。
                     do {
                         prepared = try await PlaybackResolver.prepare(
-                            track: track, quality: self.qualityTier, createTimeoutInterval: 8,
+                            track: track, quality: .high, createTimeoutInterval: 8,
                             statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
                     } catch {
                         Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
@@ -554,8 +557,9 @@ final class Player: ObservableObject {
         engine.volume = volume
         startedPlaying = false
         completenessVerified = false
+        loadedItemDuration = 0
 
-                Self.logger.info("playback queue stage=item-created duration=\(item.asset.duration.seconds, privacy: .public) url_host=\(source.host() ?? "-", privacy: .public) url_path=\(source.path(), privacy: .public)")
+                Self.logger.info("playback queue stage=item-created url_host=\(source.host() ?? "-", privacy: .public) url_path=\(source.path(), privacy: .public)")
         itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, self.engine?.currentItem === item else { return }
@@ -564,6 +568,7 @@ final class Player: ObservableObject {
                     self.handleItemFailure(item, error: item.error)
                 } else if item.status == .readyToPlay {
                     self.applyAudioEffectToCurrentItem()
+                    self.loadItemDuration(item)
                     self.verifyAudioIsComplete(item)
                 }
             }
@@ -627,6 +632,20 @@ final class Player: ObservableObject {
         }
     }
 
+    /// 异步加载 item 时长（禁止在主线程同步读 .duration）。
+    private func loadItemDuration(_ item: AVPlayerItem) {
+        Task { [weak self, weak item] in
+            guard let item,
+                  let loaded = try? await item.load(.duration),
+                  loaded.isValid, loaded.seconds.isFinite, loaded.seconds > 0 else { return }
+            await MainActor.run {
+                guard let self, self.engine?.currentItem === item else { return }
+                self.loadedItemDuration = loaded.seconds
+                self.verifyAudioIsComplete(item)
+            }
+        }
+    }
+
     /// Rejects a trial clip only when both lengths are known: the item must
     /// expose a finite duration and the song must carry one. Anything unknown
     /// is played, so a missing metadata field never blocks a complete song.
@@ -637,8 +656,8 @@ final class Player: ObservableObject {
             completenessVerified = true
             return
         }
-        let actual = item.duration.seconds
-        guard actual.isFinite, actual > 0 else { return }   // ask again on the next tick
+        let actual = loadedItemDuration
+        guard actual.isFinite, actual > 0 else { return }   // async load pending
         completenessVerified = true
         guard AudioCompleteness.isClearlyShorter(actual: actual, expected: expected) else { return }
         Self.logger.error("Preview-only audio selected_id=\(track.playbackSelectionID, privacy: .private) actual=\(actual) expected=\(expected)")
@@ -740,7 +759,7 @@ final class Player: ObservableObject {
         tick = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self, weak engine] time in
             Task { @MainActor in
                 guard let self, let engine, self.engine === engine else { return }
-                let duration = engine.currentItem?.duration.seconds ?? 0
+                let duration = loadedItemDuration > 0 ? loadedItemDuration : progress.timing.duration
                 let position = time.seconds.isFinite ? max(time.seconds, 0) : 0
                 if position > 0, !self.loggedStart {
                     self.cancelFmSoundWatchdog()
@@ -899,7 +918,7 @@ final class Player: ObservableObject {
             MPMediaItemPropertyTitle: current.song,
             MPMediaItemPropertyArtist: current.singer,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: engine?.currentTime().seconds.finiteNonnegative ?? progress.timing.position,
-            MPMediaItemPropertyPlaybackDuration: engine?.currentItem?.duration.seconds.finiteNonnegative ?? progress.timing.duration,
+            MPMediaItemPropertyPlaybackDuration: loadedItemDuration > 0 ? loadedItemDuration : progress.timing.duration,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1 : 0
         ]
         if let lockScreenArtwork { information[MPMediaItemPropertyArtwork] = lockScreenArtwork }
