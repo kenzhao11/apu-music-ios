@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -16,8 +17,21 @@ if not manifest_path.is_file():
     raise SystemExit(f"XCTest 截图附件清单不存在: {manifest_path}")
 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 records = manifest if isinstance(manifest, list) else manifest.get("attachments", [])
-names = [str(record.get("suggestedHumanReadableName", record.get("name", ""))) for record in records]
-missing = [screen for screen in required_screens if not any(name.endswith(f"-{screen}") for name in names)]
+# 新版 xcresulttool 清单是按测试用例分组的：顶层记录里嵌着 attachments 子列表，
+# 直接读顶层 suggestedHumanReadableName 永远为空（全部页面误报缺失）。
+flat_records = []
+for record in records:
+    nested = record.get("attachments") if isinstance(record, dict) else None
+    if isinstance(nested, list):
+        flat_records.extend(nested)
+    else:
+        flat_records.append(record)
+names = [str(record.get("suggestedHumanReadableName") or record.get("name") or "") for record in flat_records]
+# 导出文件名形如 ApuMusic-首页_0_<UUID>.png，按 “-<页面名>” 后跟 _ 或 . 来匹配。
+missing = [
+    screen for screen in required_screens
+    if not any(re.search(rf"-{re.escape(screen)}(_|\.|$)", name) for name in names)
+]
 if missing:
     print(f"缺少页面截图: {', '.join(missing)}")
     raise SystemExit(1)
