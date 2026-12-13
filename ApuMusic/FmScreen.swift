@@ -200,6 +200,7 @@ struct FmScreen: View {
                 .font(.system(size: 15))
                 .foregroundStyle(Color.white.opacity(0.75))
                 .lineLimit(1)
+            AudioBadgeRow()
         }
         .padding(.horizontal, 24)
     }
