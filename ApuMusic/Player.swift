@@ -178,11 +178,11 @@ final class Player: ObservableObject {
     }
 
     private func beginFmRound(avoidingFirstID: String?) {
-        let shuffled = FmQueue.shuffledPool(
+        let roundTracks = FmQueue.shuffledPool(
             fmPool,
             excluding: fmDisabledIDs.union(unavailableTrackIDs),
             avoidingFirstID: avoidingFirstID)
-        guard let first = shuffled.first else {
+        guard let first = roundTracks.first else {
             playbackMessage = "FM 池子是空的"
             playbackFailed = true
             return
@@ -192,7 +192,7 @@ final class Player: ObservableObject {
         repeatMode = 0
         station = ""
         attemptedFailureIDs.removeAll()
-        playbackQueue = PlaybackQueue(tracks: shuffled, startingAt: first, excluding: unavailableTrackIDs)
+        playbackQueue = PlaybackQueue(tracks: roundTracks, startingAt: first, excluding: unavailableTrackIDs)
         queue = playbackQueue.tracks
         currentIndex = playbackQueue.index
         prepareCurrent()
