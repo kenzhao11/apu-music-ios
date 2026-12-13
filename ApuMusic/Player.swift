@@ -51,6 +51,32 @@ struct FmSoundWatchdogState: Equatable {
     }
 }
 
+/// FM 5 秒看门狗的两段式：同一曲第一次超时先降一档质量重播，第二次才跳歌。
+struct FmDowngradeState: Equatable {
+    enum TimeoutAction: Equatable { case downgrade, skip }
+    private(set) var downgradedTrackID: String?
+    mutating func timeoutAction(forTrackID trackID: String) -> TimeoutAction {
+        if downgradedTrackID == trackID {
+            downgradedTrackID = nil
+            return .skip
+        }
+        downgradedTrackID = trackID
+        return .downgrade
+    }
+    mutating func clear() { downgradedTrackID = nil }
+}
+
+/// AVAudioSession 只允许配置一次（启动时后台执行）。主线程同步
+/// setCategory/setActive 曾把主线程堵死触发 Hang Risk，播放路径不再碰它。
+struct AudioSessionGate: Equatable {
+    private(set) var started = false
+    mutating func beginConfigure() -> Bool {
+        guard !started else { return false }
+        started = true
+        return true
+    }
+}
+
 @MainActor
 final class Player: ObservableObject {
     @Published private(set) var current: Track?
@@ -109,9 +135,12 @@ final class Player: ObservableObject {
     private var fmPrefetchInFlight = Set<String>()
     private var fmSoundWatchdog: Task<Void, Never>?
     private var fmWatchdogState = FmSoundWatchdogState()
+    private var fmDowngradeState = FmDowngradeState()
+    private var audioSessionGate = AudioSessionGate()
     private var fmLastReportedFailureID: String?
 
     init() {
+        configureAudioSessionOnce()
         MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in Task { await self?.play() }; return .success }
         MPRemoteCommandCenter.shared().pauseCommand.addTarget { [weak self] _ in Task { await self?.pause() }; return .success }
         MPRemoteCommandCenter.shared().nextTrackCommand.addTarget { [weak self] _ in Task { await self?.next() }; return .success }
@@ -121,6 +150,21 @@ final class Player: ObservableObject {
             let position = event.positionTime
             Task { await self?.seek(to: position) }
             return .success
+        }
+    }
+
+    /// AVAudioSession 在启动时后台只配一次（主线程同步 setActive 会堵死主线程）。
+    private func configureAudioSessionOnce() {
+        guard audioSessionGate.beginConfigure() else { return }
+        Task.detached(priority: .background) {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .default)
+                try session.setActive(true)
+                Self.logger.info("audio session configured off-main (once)")
+            } catch {
+                Self.logger.error("audio session configure failed: \(String(reflecting: error as NSError), privacy: .private)")
+            }
         }
     }
 
@@ -251,9 +295,42 @@ final class Player: ObservableObject {
                   self.fmActive, self.current?.id == track.id,
                   !self.startedPlaying else { return }
             self.fmWatchdogState.consume(selected)
-            self.playbackMessage = "5 秒没出声，已跳过"
-            self.reportFmFailure(track, reason: "no_sound_5s")
-            self.advanceFm()
+            switch self.fmDowngradeState.timeoutAction(forTrackID: track.id) {
+            case .downgrade:
+                Self.logger.error("FM watchdog: 5s no sound, retrying at lower quality track=\(track.id, privacy: .private)")
+                self.retryFmTrackAtLowerQuality(track)
+            case .skip:
+                self.playbackMessage = "5 秒没出声，已跳过"
+                self.reportFmFailure(track, reason: "no_sound_5s")
+                self.advanceFm()
+            }
+        }
+    }
+
+    /// 看门狗第一次超时：同一曲降一档质量重新解析安装，并重新布防看门狗；
+    /// 降档解析本身就失败时按第二次超时处理（跳歌上报）。
+    private func retryFmTrackAtLowerQuality(_ track: Track) {
+        guard fmActive, current?.id == track.id else { return }
+        fmPrefetched.removeValue(forKey: Self.cacheKey(track: track))
+        let selected = selection
+        playbackMessage = "正在换音源…"
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let prepared = try await PlaybackResolver.prepare(
+                    track: track, quality: .standard,
+                    createTimeoutInterval: 8, statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
+                guard self.selection == selected, self.fmActive, self.current?.id == track.id else { return }
+                self.activePlaybackTaskID = prepared.task.id
+                self.install(prepared)
+                self.armFmSoundWatchdog(selection: selected, track: track)
+            } catch {
+                guard self.selection == selected, self.fmActive, self.current?.id == track.id else { return }
+                Self.logger.error("FM downgrade retry failed: \(String(reflecting: error as NSError), privacy: .private)")
+                self.playbackMessage = "5 秒没出声，已跳过"
+                self.reportFmFailure(track, reason: "no_sound_5s")
+                self.advanceFm()
+            }
         }
     }
 
@@ -360,10 +437,15 @@ final class Player: ObservableObject {
                     prefetched = nil
                     prepared = cached.playback
                 } else if self.fmActive {
-                    // FM 短超时、单次尝试：不沿用普通播放的 30 秒与重试，5 秒看门狗兜底跳歌。
-                    prepared = try await PlaybackResolver.prepare(
-                        track: track, createTimeoutInterval: 8,
-                        statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
+                    // FM 短超时：Worker 解析失败先直连 music.op.wiki 兜底（与网页一致）。
+                    do {
+                        prepared = try await PlaybackResolver.prepare(
+                            track: track, createTimeoutInterval: 8,
+                            statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
+                    } catch {
+                        Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
+                        prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track)
+                    }
                 } else {
                     prepared = try await Self.prepareWithBoundedRetries(track)
                 }
@@ -411,7 +493,7 @@ final class Player: ObservableObject {
         startedPlaying = false
         completenessVerified = false
 
-        Self.logger.info("playback queue stage=item-created duration=\(item.asset.duration.seconds, privacy: .public)")
+                Self.logger.info("playback queue stage=item-created duration=\(item.asset.duration.seconds, privacy: .public) url_host=\(source.host() ?? "-", privacy: .public) url_path=\(source.path(), privacy: .public)")
         itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, self.engine?.currentItem === item else { return }
@@ -430,6 +512,7 @@ final class Player: ObservableObject {
                 Self.logger.info("playback queue stage=time-control status=\(engine.timeControlStatus.rawValue, privacy: .public) reason=\(String(describing: engine.reasonForWaitingToPlay), privacy: .public)")
                 if playing {
                     self.cancelFmSoundWatchdog()
+                    self.fmDowngradeState.clear()
                     if !self.startedPlaying {
                         self.consecutiveFailures = 0
                         self.attemptedFailureIDs.removeAll()
@@ -446,6 +529,14 @@ final class Player: ObservableObject {
         }
         let notifications = NotificationCenter.default
         itemNotifications = [
+            notifications.addObserver(forName: .AVPlayerItemNewErrorLogEntry, object: item, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.engine?.currentItem === item else { return }
+                    if let event = item.errorLog()?.events.last {
+                        Self.logger.error("playback queue stage=item-error-log domain=\(event.errorDomain, privacy: .public) code=\(event.errorCode, privacy: .public) status=\(event.errorStatusCode, privacy: .public)")
+                    }
+                }
+            },
             notifications.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] notification in
                 let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
                 Task { @MainActor in
@@ -602,15 +693,8 @@ final class Player: ObservableObject {
     }
 
     private func startEngine() {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default)
-            try session.setActive(true)
-            engine?.play()
-        } catch {
-            clearEngine()
-            reportPlaybackFailure(error)
-        }
+        // 会话已在启动时后台配置过；这里只 play，绝不在主线程同步碰 AVAudioSession。
+        engine?.play()
     }
 
     func play() {

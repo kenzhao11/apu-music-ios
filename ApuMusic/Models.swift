@@ -158,8 +158,14 @@ enum MusicAPI {
             var reason: String
             enum CodingKeys: String, CodingKey { case spotifyID = "spotify_id", reason }
         }
-        let decoded: FmFailResponse? = try? await post("fm/fail", body: Body(spotifyID: spotifyID, reason: reason), timeoutInterval: timeoutInterval)
-        return decoded?.enabled
+        do {
+            let decoded: FmFailResponse? = try await post("fm/fail", body: Body(spotifyID: spotifyID, reason: reason), timeoutInterval: timeoutInterval)
+            return decoded?.enabled
+        } catch {
+            // 上报失败不影响跳歌本身，但要留下状态码线索（真机曾遇 503）。
+            logger.error("fm fail report failed: \(String(reflecting: error as NSError), privacy: .private)")
+            return nil
+        }
     }
 
     static func playbackStatus(id: String, since: String, timeoutInterval: TimeInterval = 20) async throws -> PlaybackStatusResponse {
