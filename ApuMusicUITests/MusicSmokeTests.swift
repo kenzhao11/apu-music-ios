@@ -19,6 +19,10 @@ final class MusicSmokeTests: XCTestCase {
         app.buttons["导航-搜索"].tap()
         let searchField = app.descendants(matching: .any)["搜索输入框"]
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        // build21 冷启动默认 FM 在播，进入搜索页后输入框的键盘焦点有时姗姗来迟：
+        // 等键盘出现并点一下输入框再打字（run 49135123189 焦点未就绪打字合成失败）。
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        searchField.tap()
         searchField.typeText("hello")
         let firstHello = app.buttons.matching(identifier: "歌曲-Hello").element(boundBy: 0)
         XCTAssertTrue(firstHello.waitForExistence(timeout: 8))
