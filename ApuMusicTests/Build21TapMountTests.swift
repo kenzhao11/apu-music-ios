@@ -69,6 +69,10 @@ final class Build21TapMountTests: XCTestCase {
             }
         }
         XCTAssertTrue(progressed, "item with mounted tap must actually play/process audio")
+        if let input {
+            XCTAssertGreaterThan(ApuAudioTapProcessedFramesForInput(input), 0,
+                                 "tap process callback must actually run on the mounted tap (frames > 0)")
+        }
     }
 
     /// FM 池子缓存兜底（冷启动接口失败先播缓存池）：存入后能原样读回，

@@ -63,15 +63,11 @@ enum AudioEffectTapFactory {
         }
         let mix = AVMutableAudioMix()
         let input = AVMutableAudioMixInputParameters(track: track)
-        // `audioTap` is an Objective-C-only setter in the Swift overlay;
-        // call it through the runtime selector.
-        let setTap = Selector(("setAudioTap:"))
-        guard input.responds(to: setTap) else {
-            item.audioMix = nil
-            effectLogger.error("effect apply failed reason=noAudioTapSetter bands=\(params.bands.count, privacy: .public)")
-            return false
-        }
-        input.perform(setTap, with: tap)
+        // build21: 不要用 responds/perform 运行时探测——真机上
+        // responds(to: "setAudioTap:") 返回 false，build19/20 的 tap
+        // 从未挂上（Ken 听不出音效）。setter 由 ObjC 函数直接写属性，
+        // Swift 侧经 ApuSetAudioTap 调用，不再做运行时猜测。
+        ApuSetAudioTap(input, tap)
         mix.inputParameters = [input]
         item.audioMix = mix
         effectLogger.info("effect apply ok bands=\(params.bands.count, privacy: .public) makeupDB=\(params.makeupDB, privacy: .public) widen=\(params.widen, privacy: .public) virtualBass=\(params.virtualBass, privacy: .public)")

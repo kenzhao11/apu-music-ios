@@ -33,6 +33,7 @@ typedef struct {
     double lpState;
     double prevL, prevR;
     int loggedFirstProcess;
+    long long processedFrames;
 } ApuTapState;
 
 static double ApuDbToLin(double db) { return pow(10.0, db / 20.0); }
@@ -106,6 +107,7 @@ static void ApuTapPrepare(MTAudioProcessingTapRef tap, CMItemCount maxFrames,
     st->lpState = 0;
     st->prevL = st->prevR = 0;
     st->loggedFirstProcess = 0;
+    st->processedFrames = 0;
     os_log_info(ApuTapLog(), "tap prepare sampleRate=%.0f bands=%d maxFrames=%ld", format->mSampleRate, st->bandCount, (long)maxFrames);
 }
 
@@ -182,6 +184,7 @@ static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
     if (numberValidFrames) *numberValidFrames = validFrames;
     if (flagsOut) *flagsOut = (unsigned int)sourceFlags;
     if (validFrames <= 0) return;
+    st->processedFrames += (long long)validFrames;
     if (!st->loggedFirstProcess) {
         st->loggedFirstProcess = 1;
         os_log_info(ApuTapLog(), "tap first process requested=%ld valid=%ld flags=%u channels=%u",
@@ -331,4 +334,14 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
 
 void ApuAudioTapRelease(MTAudioProcessingTapRef tap) {
     if (tap) CFRelease(tap);
+}
+
+void ApuSetAudioTap(AVMutableAudioMixInputParameters *params, MTAudioProcessingTapRef tap) {
+    if (params) params.audioTap = tap;
+}
+
+long long ApuAudioTapProcessedFramesForInput(AVMutableAudioMixInputParameters *params) {
+    if (!params || !params.audioTap) return 0;
+    ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(params.audioTap);
+    return st ? st->processedFrames : 0;
 }

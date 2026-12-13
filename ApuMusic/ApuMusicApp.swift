@@ -30,18 +30,19 @@ private enum ApuTheme {
 struct MusicShell: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
-    @State private var selectedTab = 0
+    // build21: 首页移出标签栏（代码保留、不再出现也不再请求 recommendations/home，
+    // 顺带省 D1 额度）；默认停在 FM 标签。标签顺序：FM、搜索、我的收藏。
+    @State private var selectedTab = 1
     @State private var playerPresented = false
     private let tabs: [(String, String, Int)] = [
-        ("house", "首页", 0), ("disc", "FM", 1), ("magnifyingglass", "搜索", 2), ("square.stack", "我的收藏", 3)
+        ("radio", "FM", 1), ("magnifyingglass", "搜索", 2), ("square.stack", "我的收藏", 3)
     ]
     var body: some View {
         VStack(spacing: 0) {
             Group {
                 switch selectedTab {
-                case 0: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { selectedTab = 2 })
                 case 1: FmScreen()
-                case 2: SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { selectedTab = 0 })
+                case 2: SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { selectedTab = 1 })
                 default: LibraryScreen(openPlayer: { playerPresented = true })
                 }
             }
@@ -121,6 +122,9 @@ struct MusicShell: View {
         .background(DownloadAlerts())
         .task {
             if ProcessInfo.processInfo.arguments.contains("-ui-testing") { player.volume = 0 }
+            // build21: 冷启动自动开播 FM（只跑这一次；已有当前曲不打断，
+            // 从后台回来不重新触发——.task 不随前后台切换重跑）。
+            await player.startFmFromColdStart()
         }
     }
 
