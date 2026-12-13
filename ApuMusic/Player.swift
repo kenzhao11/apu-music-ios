@@ -546,7 +546,6 @@ final class Player: ObservableObject {
             format: prepared.task.format, bitrate: prepared.task.bitrate, tier: requestedTier)
         installPlayer(source: prepared.audioURL)
     }
-    }
 
     private func installPlayer(source: URL) {
         let item = AVPlayerItem(url: source)
