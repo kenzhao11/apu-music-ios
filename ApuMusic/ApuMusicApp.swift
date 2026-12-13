@@ -764,8 +764,17 @@ struct LocalPlaylistScreen: View {
     var openPlayer: () -> Void
     @EnvironmentObject private var player: Player
     @State private var tracks: [Track] = []
+    @State private var rematching = false
+    @State private var rematchMessage = ""
+    private var missingCount: Int { tracks.filter { !$0.canPlay }.count }
     var body: some View {
         List {
+            if missingCount > 0 {
+                Text("\(missingCount) 首暂无音源，已留在歌单里\(rematchMessage.isEmpty ? "" : "：\(rematchMessage)")")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+            }
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                 TrackRow(track: track, index: index + 1, active: !track.canPlay) {
                     guard track.canPlay else { player.markUnavailable(track); return }; player.setQueue(tracks, start: track); openPlayer()
@@ -779,8 +788,35 @@ struct LocalPlaylistScreen: View {
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(Color.black)
         .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            if missingCount > 0 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(rematching ? "匹配中…" : "重新匹配") { Task { await rematchMissing() } }
+                        .disabled(rematching)
+                        .accessibilityIdentifier("重新匹配按钮")
+                }
+            }
+        }
         .onAppear { tracks = playlist.tracks }
+    }
+
+    private func rematchMissing() async {
+        guard !rematching else { return }
+        rematching = true
+        rematchMessage = ""
+        do {
+            let updated = try await PlaylistImporter.rematch(tracks: tracks)
+            tracks = updated
+            if let playlistIndex = LibraryStore.playlists.firstIndex(where: { $0.id == playlist.id }) {
+                var all = LibraryStore.playlists; all[playlistIndex].tracks = updated; LibraryStore.playlists = all
+            }
+            let left = updated.filter { !$0.canPlay }.count
+            rematchMessage = left == 0 ? "已全部匹配" : "仍有 \(left) 首暂无音源"
+        } catch {
+            rematchMessage = (error as? LocalizedError)?.errorDescription ?? "重新匹配失败，请稍后重试"
+        }
+        rematching = false
     }
 }
 
@@ -1363,6 +1399,9 @@ struct TrackRow: View {
                     Text(track.singer).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                     if let album = track.album, !album.isEmpty {
                         Text(album).font(.system(size: 11)).foregroundStyle(Color.gray).lineLimit(1)
+                    }
+                    if track.playable == false {
+                        Text("暂无音源").font(.system(size: 11)).foregroundStyle(Color.gray).lineLimit(1)
                     }
                 }
                 }.frame(maxWidth: .infinity, alignment: .leading)

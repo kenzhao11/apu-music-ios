@@ -96,6 +96,17 @@ struct ImportedCandidate: Decodable {
 
     enum CodingKeys: String, CodingKey { case platform, id, song, singer, album, duration, cover }
 
+    init(platform: String, id: String, song: String, singer: String,
+         album: String? = nil, duration: Double? = nil, cover: String? = nil) {
+        self.platform = platform
+        self.id = id
+        self.song = song
+        self.singer = singer
+        self.album = album
+        self.duration = duration
+        self.cover = cover
+    }
+
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         if let text = try? values.decode(String.self, forKey: .id) {
@@ -210,9 +221,13 @@ enum PlaylistImporter {
             throw PlaylistImportError.message("这个歌单是空的，没有可导入的歌曲")
         }
         let response = try await match(items: expected)
-        let built = tracks(from: response.items, fallbackCover: collection.cover)
+        // Partial import: matched rows become playable tracks; rows without
+        // a trustworthy candidate stay in the playlist as grey placeholders
+        // (playable == false) that 「重新匹配」 can retry later. An import is
+        // only refused when there is nothing at all to show.
+        let built = playlistTracks(from: response.items, fallbackCover: collection.cover)
         guard !built.tracks.isEmpty else {
-            throw PlaylistImportError.message("这个歌单里的歌曲暂时都匹配不到可播放的音源")
+            throw PlaylistImportError.message("这个歌单没有可导入的歌曲")
         }
         let name = (collection.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let playlist = LocalPlaylist(name: name.isEmpty ? "导入的歌单" : name, tracks: built.tracks)
@@ -221,8 +236,8 @@ enum PlaylistImporter {
             platform: collection.platform,
             resolvedCount: expected.count,
             matched: built.matched,
-            total: max(expected.count, built.matched + built.skipped),
-            skipped: built.skipped,
+            total: max(expected.count, built.matched + built.missing),
+            skipped: built.missing,
             truncated: (collection.truncated ?? false) || collection.items.count > expected.count
         )
     }
@@ -265,6 +280,117 @@ enum PlaylistImporter {
             ))
         }
         return (tracks, matched, skipped)
+    }
+
+    /// Playlist rows for an import: playable tracks in row order, plus a
+    /// grey placeholder (`playable == false`, status = the backend's
+    /// missing/review/deferred) for every row without a trustworthy
+    /// candidate, so nothing silently vanishes and 「重新匹配」 has
+    /// something to retry. Duplicate playable candidates collapse exactly
+    /// like `tracks(from:)`.
+    static func playlistTracks(from rows: [MatchedImportItem], fallbackCover: String?)
+        -> (tracks: [Track], matched: Int, missing: Int) {
+        var tracks: [Track] = []
+        var seenCandidates = Set<String>()
+        var seenPlaceholders = Set<String>()
+        var matched = 0
+        var missing = 0
+        for row in rows {
+            if row.status == "matched",
+               let candidate = row.candidates?.first,
+               !candidate.id.isEmpty,
+               !candidate.platform.isEmpty {
+                let key = "\(candidate.platform):\(candidate.id)"
+                guard !seenCandidates.contains(key) else { continue }
+                seenCandidates.insert(key)
+                matched += 1
+                let cover = [candidate.cover, row.cover, fallbackCover]
+                    .compactMap { $0 }
+                    .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                tracks.append(Track(
+                    id: candidate.id,
+                    platform: candidate.platform,
+                    song: row.song.isEmpty ? candidate.song : row.song,
+                    singer: row.singer.isEmpty ? candidate.singer : row.singer,
+                    album: row.album?.isEmpty == true ? nil : row.album,
+                    duration: row.duration ?? candidate.duration,
+                    cover: cover,
+                    sourceId: candidate.id,
+                    selectedId: candidate.id
+                ))
+            } else {
+                missing += 1
+                let sourceId = row.id ?? ""
+                let baseId = sourceId.isEmpty ? "import-missing-\(tracks.count)" : "import-missing-\(sourceId)"
+                var placeholderId = baseId
+                var suffix = 2
+                while seenPlaceholders.contains(placeholderId) {
+                    placeholderId = "\(baseId)-\(suffix)"
+                    suffix += 1
+                }
+                seenPlaceholders.insert(placeholderId)
+                tracks.append(Track(
+                    id: placeholderId,
+                    platform: row.platform ?? "",
+                    song: row.song,
+                    singer: row.singer,
+                    album: row.album,
+                    duration: row.duration,
+                    cover: row.cover ?? fallbackCover,
+                    sourceId: sourceId.isEmpty ? nil : sourceId,
+                    playable: false,
+                    status: row.status ?? "missing"
+                ))
+            }
+        }
+        return (tracks, matched, missing)
+    }
+
+    /// Replace placeholders that a fresh match round could satisfy, in
+    /// place and in order; everything else (playable tracks, still-missing
+    /// placeholders) is returned untouched.
+    static func applyRematch(to existing: [Track], rows: [MatchedImportItem], fallbackCover: String?) -> [Track] {
+        let bySourceId = Dictionary(
+            rows.compactMap { row -> (String, MatchedImportItem)? in
+                guard let id = row.id, !id.isEmpty else { return nil }
+                return (id, row)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return existing.map { track in
+            guard track.playable == false,
+                  let sourceId = track.sourceId,
+                  let row = bySourceId[sourceId],
+                  row.status == "matched",
+                  let candidate = row.candidates?.first,
+                  !candidate.id.isEmpty,
+                  !candidate.platform.isEmpty else { return track }
+            let cover = [candidate.cover, row.cover, fallbackCover]
+                .compactMap { $0 }
+                .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return Track(
+                id: candidate.id,
+                platform: candidate.platform,
+                song: row.song.isEmpty ? candidate.song : row.song,
+                singer: row.singer.isEmpty ? candidate.singer : row.singer,
+                album: row.album?.isEmpty == true ? nil : row.album,
+                duration: row.duration ?? candidate.duration,
+                cover: cover,
+                sourceId: candidate.id,
+                selectedId: candidate.id
+            )
+        }
+    }
+
+    /// Re-run matching for the grey rows of an imported playlist.
+    static func rematch(tracks existing: [Track]) async throws -> [Track] {
+        let missing = existing.filter { $0.playable == false }
+        guard !missing.isEmpty else { return existing }
+        let items = missing.map {
+            ImportedItem(platform: $0.platform, id: $0.sourceId ?? $0.id, song: $0.song, singer: $0.singer, album: $0.album, duration: $0.duration, cover: $0.cover)
+        }
+        let response = try await match(items: items)
+        return applyRematch(to: existing, rows: response.items, fallbackCover: nil)
     }
 
     private struct MatchRequest: Encodable {
@@ -367,11 +493,14 @@ struct PlaylistImportSheet: View {
             let collection = try await PlaylistImporter.resolve(link: text)
             let outcome = try await PlaylistImporter.buildPlaylist(collection: collection)
             onImported(outcome.playlist)
-            var lines = ["已导入「\(outcome.playlist.name)」\(outcome.playlist.tracks.count) 首，匹配 \(outcome.matched)/\(outcome.total) 首。"]
-            if outcome.skipped > 0 { lines.append("\(outcome.skipped) 首暂时匹配不到可用音源，已跳过。") }
+            let unmatched = outcome.playlist.tracks.filter { !$0.canPlay }
+            var lines = ["导入 \(outcome.matched)/\(outcome.total) 首，\(unmatched.count) 首暂无音源。"]
+            if !unmatched.isEmpty {
+                lines.append(unmatched.map { "\($0.song) — \($0.singer)（已留在歌单里，可重新匹配）" }.joined(separator: "\n"))
+            }
             if outcome.truncated {
                 if outcome.platform?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "spotify" {
-                    lines.append("Spotify 公开歌单仅解析前 50 首范围，未匹配项已跳过；本次成功导入 \(outcome.playlist.tracks.count) 首。")
+                    lines.append("Spotify 公开歌单仅解析前 50 首范围；本次导入 \(outcome.matched)/\(outcome.total) 首可播。")
                 } else {
                     lines.append("公开页面只列出部分歌曲，剩下的没导入。")
                 }
