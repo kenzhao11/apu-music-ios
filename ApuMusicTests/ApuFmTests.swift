@@ -4,15 +4,13 @@ import XCTest
 /// 网站版 FM（fm.js）对齐 iOS：池子字段、ephemeral selected_id、洗牌不重复、
 /// FM 解析短超时（8 秒，不沿用老问题 23 的 30 秒）。
 final class ApuFmTests: XCTestCase {
-    private var poolJSONTrack: FmPoolTrack {
-        get throws {
-            let json = #"{"spotify_id":"abc123","title":"靠近一點點","artist":"梁心頤","album":"惡作劇之吻","duration":213,"cover":"https://example.invalid/c.jpg","platform":"tencent","source_id":"0043mCuA40bdtr","tier":"A"}"#
-            return try JSONDecoder().decode(FmPoolTrack.self, from: Data(json.utf8))
-        }
+    private func makePoolTrack() throws -> FmPoolTrack {
+        let json = #"{"spotify_id":"abc123","title":"靠近一點點","artist":"梁心頤","album":"惡作劇之吻","duration":213,"cover":"https://example.invalid/c.jpg","platform":"tencent","source_id":"0043mCuA40bdtr","tier":"A"}"#
+        return try JSONDecoder().decode(FmPoolTrack.self, from: Data(json.utf8))
     }
 
     func testFmPoolDecodesWebsiteTrackFields() throws {
-        let track = try poolJSONTrack
+        let track = try makePoolTrack()
         XCTAssertEqual(track.spotifyID, "abc123")
         XCTAssertEqual(track.title, "靠近一點點")
         XCTAssertEqual(track.artist, "梁心頤")
@@ -22,7 +20,7 @@ final class ApuFmTests: XCTestCase {
     }
 
     func testFmTrackConversionUsesEphemeralSelectedIDLikeTheWebsite() throws {
-        let track = try poolJSONTrack.asTrack
+        let track = try makePoolTrack().asTrack
         XCTAssertEqual(track.id, "abc123")
         XCTAssertEqual(track.song, "靠近一點點")
         XCTAssertEqual(track.singer, "梁心頤")
