@@ -43,13 +43,15 @@ struct PreparedPlayback {
 enum PlaybackResolver {
     private static let logger = Logger(subsystem: "ApuMusic", category: "playback")
 
-    static func prepare(track: Track, quality: PlaybackQuality = .siteQuality, forDownload: Bool = false) async throws -> PreparedPlayback {
+    static func prepare(track: Track, quality: PlaybackQuality = .siteQuality, forDownload: Bool = false,
+                        createTimeoutInterval: TimeInterval = 30, statusTimeoutInterval: TimeInterval = 20,
+                        readyDeadlineSeconds: Int64 = 240) async throws -> PreparedPlayback {
         let started = Date()
         let target = PlaybackTarget(track: track, quality: quality)
-        let created = try await MusicAPI.createPlayback(target.request).task
+        let created = try await MusicAPI.createPlayback(target.request, timeoutInterval: createTimeoutInterval).task
         logger.info("playback prepare stage=create task=\(created.id, privacy: .private) state=\(created.status, privacy: .public) ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
         let waitStarted = Date()
-        let ready = try await waitUntilReady(created, forDownload: forDownload)
+        let ready = try await waitUntilReady(created, forDownload: forDownload, statusTimeoutInterval: statusTimeoutInterval, readyDeadlineSeconds: readyDeadlineSeconds)
         // `audio_url` only: `alac_source_url` is the web player's packet
         // transport, and no transcoding or substitute URL is used here.
         logger.info("playback prepare stage=ready task=\(ready.id, privacy: .private) state=\(ready.status, privacy: .public) wait_ms=\(Int(Date().timeIntervalSince(waitStarted) * 1000), privacy: .public)")
@@ -64,21 +66,21 @@ enum PlaybackResolver {
     /// App.vue:330-380 `waitForReady`: `failed` is final; otherwise long-poll
     /// the same task until the task is completed or its stream is natively
     /// decodable by the website's own rule. The website gives up after 240s.
-    static func waitUntilReady(_ initial: PlaybackTask, forDownload: Bool = false) async throws -> PlaybackTask {
+    static func waitUntilReady(_ initial: PlaybackTask, forDownload: Bool = false, statusTimeoutInterval: TimeInterval = 20, readyDeadlineSeconds: Int64 = 240) async throws -> PlaybackTask {
         var task = initial
-        let deadline = ContinuousClock.now + .seconds(240)
+        let deadline = ContinuousClock.now + .seconds(readyDeadlineSeconds)
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if task.isRetryableFailure { logger.error("playback prepare stage=failed task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) reason=retryable timeout=\(task.timeout ?? false, privacy: .public)"); throw PlaybackError.unavailable("当前音源暂时未响应") }
             if task.isDefinitivelyUnplayable { logger.error("playback prepare stage=failed task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) reason=unplayable"); throw PlaybackError.unplayable("这首歌暂时无法播放。") }
             if task.status == "failed" { logger.error("playback prepare stage=failed task=\(task.id, privacy: .private) state=failed error_code=\(task.errorCode ?? "", privacy: .public) availability=\(task.unavailableStatus ?? "", privacy: .public)"); throw PlaybackError.unavailable("无法播放当前歌曲") }
             if forDownload ? task.status == "completed" : task.isReadyForNativePlayback { return task }
-            let next = try await MusicAPI.playbackStatus(id: task.id, since: task.status).task
+            let next = try await MusicAPI.playbackStatus(id: task.id, since: task.status, timeoutInterval: statusTimeoutInterval).task
             logger.info("playback prepare stage=poll task=\(next.id, privacy: .private) state=\(next.status, privacy: .public) availability=\(next.unavailableStatus ?? "", privacy: .public) timeout=\(next.timeout ?? false, privacy: .public)")
             if next.status == task.status { try await Task.sleep(for: .milliseconds(350)) }
             task = next
         }
-        logger.error("playback prepare stage=deadline task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) seconds=240")
+        logger.error("playback prepare stage=deadline task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) seconds=\(readyDeadlineSeconds)")
         throw URLError(.timedOut)
     }
 }

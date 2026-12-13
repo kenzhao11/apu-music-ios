@@ -36,8 +36,8 @@ enum MusicAPI {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    static func post<T: Decodable, Body: Encodable>(_ path: String, body: Body) async throws -> T {
-        var request = URLRequest(url: try endpoint(path))
+    static func post<T: Decodable, Body: Encodable>(_ path: String, body: Body, timeoutInterval: TimeInterval = 60) async throws -> T {
+        var request = URLRequest(url: try endpoint(path), timeoutInterval: timeoutInterval)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
@@ -62,8 +62,8 @@ enum MusicAPI {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    static func createPlayback(_ body: PlaybackRequest) async throws -> PlaybackStatusResponse {
-        var request = URLRequest(url: try endpoint("playbacks"), timeoutInterval: 30)
+    static func createPlayback(_ body: PlaybackRequest, timeoutInterval: TimeInterval = 30) async throws -> PlaybackStatusResponse {
+        var request = URLRequest(url: try endpoint("playbacks"), timeoutInterval: timeoutInterval)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
@@ -123,14 +123,40 @@ enum MusicAPI {
         return try JSONDecoder().decode(ArtistDetail.self, from: data)
     }
 
-    static func playbackStatus(id: String, since: String) async throws -> PlaybackStatusResponse {
+    /// FM 池子（网站版 GET /api/v1/fm/pool）：已验证映射，无播放 URL。
+    /// FM 的请求一律短超时 8 秒，不沿用老问题 23 给普通播放放宽的 30 秒。
+    static func fmPool(timeoutInterval: TimeInterval = 8) async throws -> [FmPoolTrack] {
+        var request = URLRequest(url: try endpoint("fm/pool"), timeoutInterval: timeoutInterval)
+        request.httpShouldHandleCookies = true
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(FmPoolResponse.self, from: data).tracks
+    }
+
+    /// FM 单首失败上报（网站版 POST /api/v1/fm/fail）：服务端累计 3 次后把该曲
+    /// 移出池子。尽力而为：上报失败不影响跳歌本身。返回服务端 enabled（false 时
+    /// 该曲已被移出池子，本地重洗牌时也要排除）。
+    @discardableResult
+    static func reportFmFailure(spotifyID: String, reason: String, timeoutInterval: TimeInterval = 8) async -> Bool? {
+        struct Body: Encodable {
+            var spotifyID: String
+            var reason: String
+            enum CodingKeys: String, CodingKey { case spotifyID = "spotify_id", reason }
+        }
+        let decoded: FmFailResponse? = try? await post("fm/fail", body: Body(spotifyID: spotifyID, reason: reason), timeoutInterval: timeoutInterval)
+        return decoded?.enabled
+    }
+
+    static func playbackStatus(id: String, since: String, timeoutInterval: TimeInterval = 20) async throws -> PlaybackStatusResponse {
         guard let segment = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/%"))),
               var components = URLComponents(url: try endpoint("playbacks/\(segment)"), resolvingAgainstBaseURL: false) else {
             throw URLError(.badURL)
         }
         components.queryItems = [.init(name: "since", value: since), .init(name: "wait_ms", value: "8000")]
         guard let url = components.url else { throw URLError(.badURL) }
-        return try await playbackResponse(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20), stage: "status")
+        return try await playbackResponse(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutInterval), stage: "status")
     }
 
     private static func playbackResponse(for request: URLRequest, stage: String, session: URLSession = .shared) async throws -> PlaybackStatusResponse {
@@ -255,6 +281,62 @@ enum PlaybackFailure {
         }
         if isNetwork(error) { return "网络连接不稳定，请稍后重试。" }
         return "音频暂时无法获取，请稍后重试。"
+    }
+}
+
+struct FmPoolResponse: Decodable {
+    var tracks: [FmPoolTrack]
+}
+
+struct FmFailResponse: Decodable {
+    var enabled: Bool?
+}
+
+/// 网站版 FM 池子的一行（GET /api/v1/fm/pool）。App 不再做一套匹配：
+/// 直接把池中映射转成 Track，播放时走与网站相同的 ephemeral selected_id。
+struct FmPoolTrack: Decodable, Equatable {
+    var spotifyID: String
+    var title: String
+    var artist: String
+    var album: String?
+    var duration: Double?
+    var cover: String?
+    var platform: String
+    var sourceID: String
+    var tier: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title, artist, album, duration, cover, platform, tier
+        case spotifyID = "spotify_id"
+        case sourceID = "source_id"
+    }
+
+    /// 与网站 fm.js `ephemeral()` 完全一致：tmp--<platform>--<encodeURIComponent(source_id)>。
+    static func ephemeralSelectedID(platform: String, sourceID: String) -> String {
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+        let encoded = sourceID.utf8.map { byte -> String in
+            let scalar = UnicodeScalar(byte)
+            return unreserved.contains(scalar) ? String(Character(scalar)) : String(format: "%%%02X", byte)
+        }.joined()
+        return "tmp--\(platform)--\(encoded)"
+    }
+
+    var asTrack: Track {
+        Track(id: spotifyID, platform: platform, song: title, singer: artist,
+              album: album, duration: duration, cover: cover, sourceId: sourceID,
+              selectedId: Self.ephemeralSelectedID(platform: platform, sourceID: sourceID))
+    }
+}
+
+/// FM 洗牌队列：一次遍历不重复（Fisher–Yates），耗尽重洗牌时首曲不与上一曲相同。
+enum FmQueue {
+    static func shuffledPool(_ pool: [Track], excluding excludedIDs: Set<String> = [], avoidingFirstID: String? = nil) -> [Track] {
+        var shuffled = pool.filter { $0.canPlay && !excludedIDs.contains($0.id) }.shuffled()
+        if shuffled.count > 1, let avoidingFirstID, shuffled[0].id == avoidingFirstID,
+           let swapIndex = shuffled.firstIndex(where: { $0.id != avoidingFirstID }) {
+            shuffled.swapAt(0, swapIndex)
+        }
+        return shuffled
     }
 }
 
