@@ -78,7 +78,8 @@ struct MusicShell: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityElement(children: .contain)
+                // 不能用 accessibilityElement(children:.contain)：会让整条变成 Other 元素，
+                // UI 测试按 Button 查“打开迷你播放器”找不到（已有测试的既定期待）。
                 .accessibilityIdentifier("打开迷你播放器")
             }
             HStack(spacing: 0) {
