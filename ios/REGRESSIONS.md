@@ -23,6 +23,11 @@
 - 打包（Ken 确认后只推分支不合 main）：ios-package-only run **49086097657** success（headSha=609718f），IPA 3,144,444 字节，SHA256 `7b0106a50cba72020c116d4414e3bf5da3ad056f6f68a14570902d8f92f85f5a`，CRC 通过，包内 `fr.kdns.kenmusic.apu`/0.1.0/**build17**，未签名，已放桌面 `ApuMusic-0.1.0-build17-unsigned.ipa`（workflow 内文件名仍硬编码 build16，桌面副本已按实际 build17 命名）。未跑 XCTest（package-only 流无测试步），真机验收待 Ken 装包。
 - 后续（分支 `fix/fm-quota-messages`，基于本分支未合 main）：播放接口收到服务端 503 `d1_quota_exceeded` 时显示「服务繁忙，稍后重试」并可瞬时重试一次（新增单元测试钉住）；打包 workflow 文件名改读 built app 的实际 `CFBundleVersion`（run 49087122813 success，artifact 已自动命名 build17，未覆盖桌面已交付的 build17 包）。
 
+## Spotify 导入部分成功（分支 build17，本地合并 main 后对齐 build21）：未匹配行灰色保留 + 重新匹配（分支 `fix/spotify-import-match`，基于 origin/main build16）
+- 症状：40 首华语新歌歌单导入时英文歌手名/繁体长后缀行大面积 missing 且被直接丢弃，用户看不到是哪首、无法重试；与后端契约不一致时整单停。
+- 修复（后端规则在 mhub `src/import-match.js`，两端共用判档）：`PlaylistImporter.playlistTracks` 逐行保留——matched 行照旧取第一候选，未匹配行以 `playable=false`+`status=missing/review/deferred` 灰色占位行留在歌单原位（`TrackRow` 既有 0.45 透明度 + 新增「暂无音源」字样，队列自动跳过不可播行）；导入摘要改为「导入 X/Y 首，Z 首暂无音源」并逐首列名。歌单页新增「重新匹配」按钮（`重新匹配按钮`，仅有灰行时出现）：只对灰行重跑 match，`applyRematch` 按源 ID 原位替换 newly matched 行、其余不动，结果回写本地歌单。分支上 build 号 16→17；本地合并 main（已含 build19，同机 build20 在途）时对齐为 build21，见合并提交。
+- 测试：`MusicModelTests` 新增 `testImportRetainsMissingRowsAsGreyPlaceholdersInsteadOfDroppingThem`、`testApplyRematchReplacesOnlyPlaceholdersThatNowMatch`，既有 `tracks(from:)` 契约与断言未动。**未运行**：本机 Windows 无 Xcode/Swift，按本任务指示不跑云端 CI，XCTest 与 IPA 均未产出（证据缺口如实标注，待 Mac/模拟器与打包流程补跑）；后端 node 全量 191/191、预览 `fc21fb9f` 真页导入弹窗已验逐行部分成功（见 mhub REGRESSIONS）。
+
 ## build16 FM（探索 tab 换 FM 全屏页，对齐网站版）
 - 目标/现象：底部「探索」tab（原先只是重复挂 HomeScreen 的占位）改为「FM」唱片图标，点入即全屏黑胶 FM 页；原探索页代码未删、只是不再挂 tab。
 - 实现：FM 复用同一 Player 单实例（`Player.fmActive`）。进 FM：未在播自动开播、已在播只续播当前曲不重开（`startFmIfNeeded`）；在曲库点歌走 `setQueue` 自动让权停 FM，不会双声。数据直接用网站 Worker：`GET /api/v1/fm/pool`（886 首池）转 Track、ephemeral `selected_id=tmp--<platform>--<encodeURIComponent(source)>`、`POST /api/v1/playbacks` quality=high；真洗牌一轮不重复、耗尽重洗且首曲避开刚播完的（`FmQueue`）；预取后 2 首（`fmPrefetched`）；单首 5 秒没出声看门狗跳过并 `POST /api/v1/fm/fail` 上报（解析失败/不可播同样上报，服务端移池后本地排除）；播完自动下一首（含锁屏/后台经既有 MPRemoteCommand 与 `ended()` 路径）。FM 请求短超时 8 秒（create/status/pool/fail/resolver 期限），普通播放仍 30 秒（问题23 不动）。
