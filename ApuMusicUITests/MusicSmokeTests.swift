@@ -90,6 +90,46 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(app.otherElements["全屏歌词"].exists || app.staticTexts["全屏歌词"].exists)
     }
 
+    func testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics() {
+        XCTAssertTrue(app.staticTexts["为你精选"].waitForExistence(timeout: 15))
+        let fmTab = app.buttons["导航-FM"]
+        XCTAssertTrue(fmTab.waitForExistence(timeout: 5))
+        screenshot("FM入口")
+
+        fmTab.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["FM页面"].waitForExistence(timeout: 5))
+        let playPause = app.buttons["FM播放控制"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 8))
+        let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
+        wait(for: [playing], timeout: 10)
+        screenshot("FM播放中")
+
+        playPause.tap()
+        let paused = expectation(for: NSPredicate(format: "label == %@", "播放"), evaluatedWith: playPause)
+        wait(for: [paused], timeout: 5)
+        screenshot("FM暂停中")
+
+        playPause.tap()
+        let resumed = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
+        wait(for: [resumed], timeout: 5)
+
+        // 连续切 20 首：不卡死、始终有播放控制（页内下一首 = 锁屏下一首同一路径）。
+        let next = app.buttons["FM下一首"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        for _ in 0..<20 {
+            next.tap()
+            let sounding = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
+            wait(for: [sounding], timeout: 8)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["FM页面"].exists)
+
+        let record = app.descendants(matching: .any)["FM唱片"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        record.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["FM歌词"].waitForExistence(timeout: 5))
+        screenshot("FM歌词视图")
+    }
+
     func testLibraryImportedPlaylistDetails() {
         app.launchArguments += ["--uitesting-playlist"]
         app.terminate()

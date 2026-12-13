@@ -28,6 +28,14 @@ PLAYLIST_DETAIL = {
     "id": "spotify-liked", "name": "Spotify 喜欢的歌曲", "cover": "",
     "items": [{**track, "status": "matched"} for track in TRACKS[:2]],
 }
+FM_POOL = [
+    {"spotify_id": "fm-spotify-1", "title": "Hello", "artist": "Adele", "album": "Hello",
+     "duration": 295, "cover": "", "platform": "tencent", "source_id": "002Il7Ya1tZ6UZ", "tier": "A"},
+    {"spotify_id": "fm-spotify-2", "title": "Skyfall", "artist": "Adele", "album": "Skyfall",
+     "duration": 240, "cover": "", "platform": "netease", "source_id": "35847388", "tier": "A"},
+    {"spotify_id": "fm-spotify-3", "title": "Rolling in the Deep", "artist": "Adele", "album": "21",
+     "duration": 228, "cover": "", "platform": "netease", "source_id": "artist-hello", "tier": "A"},
+]
 
 
 def silent_wav():
@@ -135,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"available": True, "plain": "Hello\nHow are you?", "words": [
                 {"start": 0, "end": 30, "words": [[0, 2, "Hello"]]},
             ]})
+        if route == "/api/v1/fm/pool":
+            return self.send_json({"tracks": FM_POOL})
         if route.startswith("/api/v1/playbacks/") and route.endswith("/audio"):
             return self.send_audio()
         if route.startswith("/api/v1/playbacks/") and route.endswith("/lyrics"):
@@ -156,6 +166,8 @@ class Handler(BaseHTTPRequestHandler):
                 "platform": track["platform"], "selected_id": track["id"],
                 "track_id": track["source_id"], "query": track["song"], "artist": track["singer"],
             })
+        if route == "/api/v1/fm/fail":
+            return self.send_json({"ok": True, "enabled": True})
         if route == "/api/v1/recommendations/continue":
             return self.send_json({"tracks": [], "station": "test-station"})
         if route == "/api/v1/collections/match":
