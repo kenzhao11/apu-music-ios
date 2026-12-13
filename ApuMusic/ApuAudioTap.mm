@@ -72,19 +72,15 @@ static double ApuRunBiquad(ApuBiquad *bi, double x) {
     return y;
 }
 
-static void ApuTapInit(MTAudioProcessingTapRef tap, void *clientInfo, void **tapStorage,
-                       UInt32 *tapStorageSize, AudioStreamBasicDescription *inFormat,
-                       AudioStreamBasicDescription *outFormat) {
+static void ApuTapInit(MTAudioProcessingTapRef tap, void *clientInfo, void **tapStorage) {
     (void)tap;
     *tapStorage = clientInfo;
-    *tapStorageSize = sizeof(void *);
-    *outFormat = *inFormat;
 }
 
 static void ApuTapPrepare(MTAudioProcessingTapRef tap, CMItemCount maxFrames,
                           const AudioStreamBasicDescription *format) {
     (void)maxFrames;
-    ApuTapState *st = (ApuTapState *)AVAudioProcessingTapGetStorage(tap);
+    ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(tap);
     if (!st) return;
     st->sampleRate = format->mSampleRate;
     for (int ch = 0; ch < 2; ch++) {
@@ -107,10 +103,13 @@ static double ApuLimit(ApuTapState *st, double x) {
     return x;
 }
 
-static void ApuTapProcess(MTAudioProcessingTapRef tap, CMItemCount numberFrames,
-                          MTAudioProcessingTapFlags flags, AudioBufferList *bufferListInOut) {
+static void ApuTapProcess(MTAudioProcessingTapRef tap, long numberFrames,
+                          unsigned int flags, AudioBufferList *bufferListInOut,
+                          long *numberValidFrames, unsigned int *flagsOut) {
     (void)flags;
-    ApuTapState *st = (ApuTapState *)AVAudioProcessingTapGetStorage(tap);
+    if (numberValidFrames) *numberValidFrames = numberFrames;
+    if (flagsOut) *flagsOut = 0;
+    ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(tap);
     if (!st || !bufferListInOut || bufferListInOut->mNumberBuffers == 0) return;
     UInt32 nBuffers = bufferListInOut->mNumberBuffers;
     AudioBuffer *bufs = bufferListInOut->mBuffers;
@@ -187,7 +186,7 @@ static void ApuTapProcess(MTAudioProcessingTapRef tap, CMItemCount numberFrames,
 }
 
 static void ApuTapUnprepare(MTAudioProcessingTapRef tap) {
-    ApuTapState *st = (ApuTapState *)AVAudioProcessingTapGetStorage(tap);
+    ApuTapState *st = (ApuTapState *)MTAudioProcessingTapGetStorage(tap);
     if (st) {
         free(st);
     }
@@ -218,9 +217,9 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
     double ceilDB = ceilingDB > -1.0 ? -1.0 : ceilingDB;
     st->ceilingLin = ApuDbToLin(ceilDB);
 
-    AVAudioProcessingTapCallbacks callbacks;
+    MTAudioProcessingTapCallbacks callbacks;
     memset(&callbacks, 0, sizeof(callbacks));
-    callbacks.version = kAVAudioProcessingTapVersion_0;
+    callbacks.version = kMTAudioProcessingTapVersion_0;
     callbacks.clientInfo = st;
     callbacks.init = ApuTapInit;
     callbacks.prepare = ApuTapPrepare;
@@ -229,7 +228,7 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
 
     MTAudioProcessingTapRef tap = NULL;
     OSStatus status = AVAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
-                                                 kAVAudioProcessingTapCreationFlags_PostProcess, &tap);
+                                                 kMTAudioProcessingTapCreationFlags_PostProcess, &tap);
     if (status != noErr || !tap) {
         free(st);
         return NULL;
