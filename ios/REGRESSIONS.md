@@ -1,5 +1,11 @@
 # iOS 已修复问题
 
+## build18 FM 真机播不出来（停在「正在准备音频…」）：主线程同步 setActive 堵死播放
+- 现象：build17 真机进 FM，playbacks 已 completed、「音频已就绪」，之后无任何 AVPlayer 日志、进度 0:00，系统两次报 AVAudioSession Hang Risk（主线程同步 setCategory/setActive），界面不响应、axauditd 卡死；同时一个 62 字节 POST 503（即 `/fm/fail` 上报，撞当天 D1 额度耗尽，非根因）。
+- 根因：`Player.startEngine()` 每次 play 都在主线程同步调 `setCategory`+`setActive(true)`，激活可无限期阻塞主线程——item/播放状态观察者全被饿死，界面停在准备中。相对路径 `audio_url` 拼接本身正确（既有测试覆盖）。四源 curl 实测：QQ 返回 FLAC（约 24MB、302 到上游、Range 正常）、网易/酷狗 MP3、YT MP4；`quality` 参数 high/standard 实测返回同一音频，降档只能靠重新解析拿到新 URL。
+- 修复（分支 `fix/fm-playback-stuck`，未合 main）：①AVAudioSession 改启动时后台只配一次（`AudioSessionGate`），`startEngine` 只调 `engine.play()`；②安装时打最终 URL（host+path）与 `AVPlayerItemNewErrorLogEntry` 错误日志；③5 秒看门狗两段式：第一次超时先降一档（standard）重播同一曲并重新布防，第二次才跳歌上报，开始出声后清零（`FmDowngradeState`）；④FM Worker 解析失败直连 `https://music.op.wiki/api/v1/playbacks` 兜底（与网页 fm.js 一致，8 秒预算）；⑤`/fm/fail` 上报失败打日志。黑胶旋转原本就是 CABasicAnimation（非逐帧改 state），未改。新增单元测试 2 条（降档状态机、会话只配一次）钉住。
+- 验证：模拟器全量 run 49089429523 **success**（含既有 FM UITest 在桩上进场播放/连切，桩音频无法代表真机 FLAC，需 Ken 真机验四源出声）；打包 run 49089852857 success，桌面 `ApuMusic-0.1.0-build18-unsigned.ipa` 3,161,355 字节，SHA256 `4dc38551…0a2`，CRC 通过，包内 build18，未签名。待 Ken 真机验：进 FM 出声≤3 秒、四源各一首、连切 20 首、锁屏。
+
 ## build17 FM 池子打不开（真机 503 只剩 badServerResponse）
 - 目标/现象：build16 真机进 FM 显示「FM 池子暂时加载不了」。根因在服务端（D1 每日行读取额度耗尽被掩盖成 503，见 mhub-cloud REGRESSIONS 同日条目），本轮 App 端做韧性：失败不再静默。
 - 改动：`MusicAPI.fmPool()` 失败日志打出 HTTP 状态码和服务端 `code`（`fmErrorCode` 解析错误 body），成功打池子条数；新增 `FmPoolCache`——每次成功加载把整池（仅 `FmPoolTrack` 曲目+源平台/ID，模型无播放 URL 字段）存 UserDefaults，`Player.startFmIfNeeded` 加载失败时改用缓存池播并提示「已用上次缓存的 FM 池子」，无缓存才显示加载不了；FM 页在加载失败且不在 FM 播时加「重试」按钮（`FM重试按钮`，点后重走 `startFmIfNeeded`）；build 号 16→17。
