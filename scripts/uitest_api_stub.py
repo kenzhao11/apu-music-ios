@@ -40,7 +40,7 @@ FM_POOL = [
 
 def silent_wav():
     sample_rate = 8000
-    frame_count = sample_rate * 60
+    frame_count = sample_rate * 300  # 300 秒整曲：桩音频不能比歌曲时长短，否则被试听检测拒绝
     data = bytes(frame_count * 2)
     return b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack(
         "<IHHIIHH", 16, 1, 1, sample_rate, sample_rate * 2, 2, 16

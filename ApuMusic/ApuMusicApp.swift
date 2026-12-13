@@ -79,7 +79,7 @@ struct MusicShell: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("迷你播放条")
+                .accessibilityIdentifier("打开迷你播放器")
             }
             HStack(spacing: 0) {
                 ForEach(tabs, id: \.2) { icon, title, index in

@@ -37,7 +37,8 @@ final class MusicSmokeTests: XCTestCase {
         wait(for: [playing, advancing], timeout: 15)
         screenshot("全屏播放")
 
-        let swipeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        // 起点落在 sheet 顶栏（拖动指示器下方）上，落在状态栏区域（0.02）手势不进 sheet。
+        let swipeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
         let swipeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
         swipeStart.press(forDuration: 0.05, thenDragTo: swipeEnd)
         let playerSheet = app.buttons["收起播放器"]
