@@ -219,7 +219,7 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
 
     MTAudioProcessingTapCallbacks callbacks;
     memset(&callbacks, 0, sizeof(callbacks));
-    callbacks.version = kMTAudioProcessingTapVersion_0;
+    callbacks.version = kMTAudioProcessingTapCallbacksVersion_0;
     callbacks.clientInfo = st;
     callbacks.init = ApuTapInit;
     callbacks.prepare = ApuTapPrepare;
@@ -228,7 +228,7 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
 
     MTAudioProcessingTapRef tap = NULL;
     OSStatus status = AVAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
-                                                 kMTAudioProcessingTapCreationFlags_PostProcess, &tap);
+                                                 0 /* no creation flags: single tap, pre/post order irrelevant */, &tap);
     if (status != noErr || !tap) {
         free(st);
         return NULL;
