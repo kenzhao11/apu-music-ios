@@ -125,14 +125,27 @@ enum MusicAPI {
 
     /// FM 池子（网站版 GET /api/v1/fm/pool）：已验证映射，无播放 URL。
     /// FM 的请求一律短超时 8 秒，不沿用老问题 23 给普通播放放宽的 30 秒。
+    /// 失败时把 HTTP 状态码和服务端 code 打进日志（真机事故曾只剩一个
+    /// badServerResponse，503 fm_not_ready 的真实原因无从排查）。
     static func fmPool(timeoutInterval: TimeInterval = 8) async throws -> [FmPoolTrack] {
         var request = URLRequest(url: try endpoint("fm/pool"), timeoutInterval: timeoutInterval)
         request.httpShouldHandleCookies = true
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else {
+            let code = fmErrorCode(from: data) ?? "-"
+            logger.error("fm pool load failed status=\(status, privacy: .public) code=\(code, privacy: .public)")
             throw URLError(.badServerResponse)
         }
-        return try JSONDecoder().decode(FmPoolResponse.self, from: data).tracks
+        let tracks = try JSONDecoder().decode(FmPoolResponse.self, from: data).tracks
+        logger.info("fm pool loaded tracks=\(tracks.count, privacy: .public)")
+        return tracks
+    }
+
+    /// 服务端错误 body 里的 code（如 fm_not_ready），供日志与排查用。
+    static func fmErrorCode(from data: Data) -> String? {
+        struct FmErrorBody: Decodable { var code: String? }
+        return (try? JSONDecoder().decode(FmErrorBody.self, from: data))?.code
     }
 
     /// FM 单首失败上报（网站版 POST /api/v1/fm/fail）：服务端累计 3 次后把该曲
@@ -294,7 +307,8 @@ struct FmFailResponse: Decodable {
 
 /// 网站版 FM 池子的一行（GET /api/v1/fm/pool）。App 不再做一套匹配：
 /// 直接把池中映射转成 Track，播放时走与网站相同的 ephemeral selected_id。
-struct FmPoolTrack: Decodable, Equatable {
+/// 只含曲目与源平台/ID，绝不含播放 URL——这也是它能被整池缓存的原因。
+struct FmPoolTrack: Decodable, Encodable, Equatable {
     var spotifyID: String
     var title: String
     var artist: String
@@ -325,6 +339,25 @@ struct FmPoolTrack: Decodable, Equatable {
         Track(id: spotifyID, platform: platform, song: title, singer: artist,
               album: album, duration: duration, cover: cover, sourceId: sourceID,
               selectedId: Self.ephemeralSelectedID(platform: platform, sourceID: sourceID))
+    }
+}
+
+/// 上一次成功加载的 FM 池子缓存（UserDefaults）。接口失败时先用缓存播，
+/// 只存 FmPoolTrack 字段（曲目 + 源平台/ID），绝不存播放地址。
+enum FmPoolCache {
+    static let storageKey = "fmPool.snapshot.v1"
+
+    static func save(_ tracks: [FmPoolTrack], defaults: UserDefaults = .standard) {
+        guard !tracks.isEmpty,
+              let data = try? JSONEncoder().encode(tracks) else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    static func load(defaults: UserDefaults = .standard) -> [FmPoolTrack]? {
+        guard let data = defaults.data(forKey: storageKey),
+              let tracks = try? JSONDecoder().decode([FmPoolTrack].self, from: data),
+              !tracks.isEmpty else { return nil }
+        return tracks
     }
 }
 

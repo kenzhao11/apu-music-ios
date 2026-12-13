@@ -181,9 +181,20 @@ final class Player: ObservableObject {
             playbackMessage = "正在加载 FM…"
             playbackFailed = false
             do {
-                fmPool = try await MusicAPI.fmPool().map(\.asTrack)
+                let pool = try await MusicAPI.fmPool()
+                fmPool = pool.map(\.asTrack)
                 fmPoolCount = fmPool.count
+                FmPoolCache.save(pool)
             } catch {
+                if let cached = FmPoolCache.load(), !cached.isEmpty {
+                    // 接口挂了先用上次成功的池子播（只存曲目与源 ID）。
+                    fmPool = cached.map(\.asTrack)
+                    fmPoolCount = fmPool.count
+                    Self.logger.error("FM pool load failed, using cached pool tracks=\(cached.count, privacy: .public): \(String(reflecting: error as NSError), privacy: .private)")
+                    playbackMessage = "网络暂时不可用，已用上次缓存的 FM 池子"
+                    beginFmRound(avoidingFirstID: nil)
+                    return
+                }
                 playbackMessage = "FM 池子暂时加载不了"
                 playbackFailed = true
                 Self.logger.error("FM pool load failed: \(String(reflecting: error as NSError), privacy: .private)")
