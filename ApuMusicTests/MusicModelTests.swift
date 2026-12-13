@@ -518,6 +518,49 @@ final class MusicModelTests: XCTestCase {
         XCTAssertTrue(track.canPlay)
     }
 
+    func testImportRetainsMissingRowsAsGreyPlaceholdersInsteadOfDroppingThem() throws {
+        let json = Data(#"{"items":[{"platform":"spotify","id":"t1","song":"女儿殿下","singer":"Jay Chou","duration":224,"status":"matched","candidates":[{"platform":"netease","id":"n1","song":"女儿殿下","singer":"周杰伦","duration":224,"cover":""}]},{"platform":"spotify","id":"t2","song":"某首无音源","singer":"某歌手","duration":200,"status":"missing","reason":"没收录","candidates":[]}],"matches":{"matched":1,"total":2}}"#.utf8)
+
+        let response = try JSONDecoder().decode(ImportMatchResponse.self, from: json)
+        let built = PlaylistImporter.playlistTracks(from: response.items, fallbackCover: nil)
+
+        // Partial import: the matched row plays, the missing row stays in
+        // the playlist greyed out (playable == false, canPlay == false) so
+        // it can be re-matched later instead of vanishing silently.
+        XCTAssertEqual(built.tracks.count, 2)
+        XCTAssertEqual(built.matched, 1)
+        XCTAssertEqual(built.missing, 1)
+        XCTAssertTrue(built.tracks[0].canPlay)
+        let placeholder = built.tracks[1]
+        XCTAssertEqual(placeholder.song, "某首无音源")
+        XCTAssertEqual(placeholder.singer, "某歌手")
+        XCTAssertEqual(placeholder.sourceId, "t2")
+        XCTAssertEqual(placeholder.playable, false)
+        XCTAssertEqual(placeholder.status, "missing")
+        XCTAssertFalse(placeholder.canPlay)
+    }
+
+    func testApplyRematchReplacesOnlyPlaceholdersThatNowMatch() throws {
+        let placeholder = Track(id: "import-missing-t2", platform: "spotify", song: "某首无音源", singer: "某歌手", duration: 200, sourceId: "t2", playable: false, status: "missing")
+        let playable = Track(id: "n1", platform: "netease", song: "女儿殿下", singer: "周杰伦", duration: 224, sourceId: "n1", playable: true, status: "matched")
+        let rows = [
+            MatchedImportItem(platform: "spotify", id: "t2", song: "某首无音源", singer: "某歌手", duration: 200, status: "missing", candidates: []),
+        ]
+        let stillMissing = PlaylistImporter.applyRematch(to: [playable, placeholder], rows: rows, fallbackCover: nil)
+        XCTAssertEqual(stillMissing, [playable, placeholder])
+
+        let matchedRows = [
+            MatchedImportItem(platform: "spotify", id: "t2", song: "某首无音源", singer: "某歌手", duration: 200, status: "matched", candidates: [ImportedCandidate(platform: "tencent", id: "q9", song: "某首无音源", singer: "某歌手", duration: 201, cover: "")]),
+        ]
+        let rematched = PlaylistImporter.applyRematch(to: [playable, placeholder], rows: matchedRows, fallbackCover: nil)
+        XCTAssertEqual(rematched.count, 2)
+        XCTAssertEqual(rematched[0], playable)
+        XCTAssertTrue(rematched[1].canPlay)
+        XCTAssertEqual(rematched[1].platform, "tencent")
+        XCTAssertEqual(rematched[1].id, "q9")
+        XCTAssertNil(rematched[1].playable)
+    }
+
     /// The reviewer's build10 finding: `add` replaced an existing file for every
     /// caller. Only the explicit “重新下载” may do that; a first download, a
     /// background completion and the repair pass must leave a healthy file alone.
