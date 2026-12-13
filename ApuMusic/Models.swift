@@ -1022,32 +1022,29 @@ struct Lyrics: Decodable {
         guard let plain, !plain.isEmpty else { return [] }
         let pattern = #"^\[([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,3}))?\](.*)$"#
         guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
-        var lines: [LyricLine] = []
-        let textLines = plain.components(separatedBy: .newlines)
-        for (index, text) in textLines.enumerated() {
-            let whole = NSRange(text.startIndex..<text.endIndex, in: text)
-            guard let match = expression.firstMatch(in: text, range: whole),
-                  let minutesRange = Range(match.range(at: 1), in: text),
+        func stamp(_ text: String, _ match: NSTextCheckingResult) -> Double? {
+            guard let minutesRange = Range(match.range(at: 1), in: text),
                   let secondsRange = Range(match.range(at: 2), in: text),
-                  let textRange = Range(match.range(at: 4), in: text),
                   let minutes = Double(text[minutesRange]),
-                  let seconds = Double(text[secondsRange]) else { continue }
+                  let seconds = Double(text[secondsRange]) else { return nil }
             var fraction = 0.0
             if let fractionRange = Range(match.range(at: 3), in: text) {
                 let digits = String(text[fractionRange])
                 fraction = (Double(digits) ?? 0) / pow(10, Double(digits.count))
             }
-            let start = minutes * 60 + seconds + fraction
+            return minutes * 60 + seconds + fraction
+        }
+        var lines: [LyricLine] = []
+        let textLines = plain.components(separatedBy: .newlines)
+        for (index, text) in textLines.enumerated() {
+            let whole = NSRange(text.startIndex..<text.endIndex, in: text)
+            guard let match = expression.firstMatch(in: text, range: whole),
+                  let textRange = Range(match.range(at: 4), in: text),
+                  let start = stamp(text, match) else { continue }
             let nextStart = textLines.dropFirst(index + 1).compactMap { candidate -> Double? in
                 let range = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
-                guard let candidateMatch = expression.firstMatch(in: candidate, range: range),
-                      let candidateMinutes = Range(candidateMatch.range(at: 1), in: candidate),
-                      let candidateSeconds = Range(candidateMatch.range(at: 2), in: candidate) else { return nil }
-                let candidateFraction = Range(candidateMatch.range(at: 3), in: candidate).map { value in
-                    let digits = String(candidate[value])
-                    return (Double(digits) ?? 0) / pow(10, Double(digits.count))
-                } ?? 0
-                return (Double(candidate[candidateMinutes]) ?? 0) * 60 + (Double(candidate[candidateSeconds]) ?? 0) + candidateFraction
+                guard let candidateMatch = expression.firstMatch(in: candidate, range: range) else { return nil }
+                return stamp(candidate, candidateMatch)
             }.first ?? start + 5
             let lyric = String(text[textRange]).trimmingCharacters(in: .whitespaces)
             lines.append(LyricLine(start: start, end: max(start, nextStart - 0.02), words: [LyricWord(start: start, end: nextStart, text: lyric)]))

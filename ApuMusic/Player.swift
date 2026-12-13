@@ -635,7 +635,7 @@ final class Player: ObservableObject {
     private func loadItemDuration(_ item: AVPlayerItem) {
         Task { [weak self, weak item] in
             guard let item,
-                  let loaded = try? await item.load(.duration),
+                  let loaded = try? await item.asset.load(.duration),
                   loaded.isValid, loaded.seconds.isFinite, loaded.seconds > 0 else { return }
             await MainActor.run {
                 guard let self, self.engine?.currentItem === item else { return }
@@ -758,7 +758,7 @@ final class Player: ObservableObject {
         tick = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self, weak engine] time in
             Task { @MainActor in
                 guard let self, let engine, self.engine === engine else { return }
-                let duration = loadedItemDuration > 0 ? loadedItemDuration : progress.timing.duration
+                let duration = self.loadedItemDuration > 0 ? self.loadedItemDuration : self.progress.timing.duration
                 let position = time.seconds.isFinite ? max(time.seconds, 0) : 0
                 if position > 0, !self.loggedStart {
                     self.cancelFmSoundWatchdog()

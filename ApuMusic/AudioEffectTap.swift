@@ -16,7 +16,7 @@ enum AudioEffectTapFactory {
             case .highShelf: return 2
             }
         }
-        return freqs.withUnsafeBufferPointer { f in
+        let raw = freqs.withUnsafeBufferPointer { f in
             gains.withUnsafeBufferPointer { g in
                 qs.withUnsafeBufferPointer { q in
                     kinds.withUnsafeBufferPointer { k in
@@ -29,6 +29,7 @@ enum AudioEffectTapFactory {
                 }
             }
         }
+        return raw?.takeUnretainedValue()
     }
 
     static func isBypass(_ params: EffectParams) -> Bool {
@@ -49,7 +50,14 @@ enum AudioEffectTapFactory {
         }
         let mix = AVMutableAudioMix()
         let input = AVMutableAudioMixInputParameters(track: track)
-        input.audioTap = tap
+        // `audioTap` is an Objective-C-only setter in the Swift overlay;
+        // call it through the runtime selector.
+        let setTap = Selector(("setAudioTap:"))
+        guard input.responds(to: setTap) else {
+            item.audioMix = nil
+            return false
+        }
+        input.perform(setTap, with: tap)
         mix.inputParameters = [input]
         item.audioMix = mix
         return true
