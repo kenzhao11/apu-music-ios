@@ -97,7 +97,7 @@ final class MusicSmokeTests: XCTestCase {
         screenshot("FM入口")
 
         fmTab.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["FM页面"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 5))
         let playPause = app.buttons["FM播放控制"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 8))
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
@@ -121,7 +121,7 @@ final class MusicSmokeTests: XCTestCase {
             let sounding = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
             wait(for: [sounding], timeout: 8)
         }
-        XCTAssertTrue(app.descendants(matching: .any)["FM页面"].exists)
+        XCTAssertTrue(app.staticTexts["阿噗FM"].exists)
 
         let record = app.descendants(matching: .any)["FM唱片"]
         XCTAssertTrue(record.waitForExistence(timeout: 5))

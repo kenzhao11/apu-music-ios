@@ -30,11 +30,11 @@ PLAYLIST_DETAIL = {
 }
 FM_POOL = [
     {"spotify_id": "fm-spotify-1", "title": "Hello", "artist": "Adele", "album": "Hello",
-     "duration": 295, "cover": "", "platform": "tencent", "source_id": "002Il7Ya1tZ6UZ", "tier": "A"},
+     "duration": 30, "cover": "", "platform": "tencent", "source_id": "002Il7Ya1tZ6UZ", "tier": "A"},
     {"spotify_id": "fm-spotify-2", "title": "Skyfall", "artist": "Adele", "album": "Skyfall",
-     "duration": 240, "cover": "", "platform": "netease", "source_id": "35847388", "tier": "A"},
+     "duration": 30, "cover": "", "platform": "netease", "source_id": "35847388", "tier": "A"},
     {"spotify_id": "fm-spotify-3", "title": "Rolling in the Deep", "artist": "Adele", "album": "21",
-     "duration": 228, "cover": "", "platform": "netease", "source_id": "artist-hello", "tier": "A"},
+     "duration": 30, "cover": "", "platform": "netease", "source_id": "artist-hello", "tier": "A"},
 ]
 
 

@@ -45,7 +45,8 @@ struct FmScreen: View {
             .padding(.bottom, 10)
         }
         .clipped()
-        .accessibilityIdentifier("FM页面")
+        // 根容器不能挂 accessibilityIdentifier：SwiftUI 会把它覆盖到全部子元素上
+        // （子按钮的 FM播放控制/FM下一首 会被改成同一个 id），故不挂、测试按标题文本查。
         .task {
             if displayedTrack == nil { displayedTrack = player.current }
             await player.startFmIfNeeded()
@@ -68,7 +69,7 @@ struct FmScreen: View {
             if let displayedTrack {
                 Artwork(url: displayedTrack.artworkURL(tier: "large"),
                         fallbackURL: displayedTrack.artworkURL(tier: "medium"),
-                        size: max(UIScreen.main.bounds.width, UIScreen.main.bounds.height),
+                        size: 520,
                         track: displayedTrack)
                     .blur(radius: 36)
                     .opacity(0.5)
@@ -77,6 +78,10 @@ struct FmScreen: View {
             }
             Color.black.opacity(0.5)
         }
+        // 背景层必须被限制在屏幕尺寸内：否则大尺寸封面会把外层 ZStack 撑宽，
+        // 把标题/进度/底栏整体挤出屏幕（模拟器快照实证）。
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .animation(.easeInOut(duration: 0.45), value: displayedTrack?.id)
         .ignoresSafeArea()
     }

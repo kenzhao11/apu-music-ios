@@ -383,7 +383,8 @@ struct SearchScreen: View {
             }
             .background(Color.black)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-            .accessibilityIdentifier("搜索页面")
+            // 不能在此挂 accessibilityIdentifier("搜索页面")：容器 id 会覆盖子元素
+            // （搜索输入框会被改成“搜索页面”，UI 测试与 VoiceOver 都找不到输入框）。
             .task {
                 guard focusOnOpen else { return }
                 await Task.yield()
@@ -1196,7 +1197,7 @@ struct LyricsScreen: View {
 
     var body: some View {
         ZStack {
-            Color(uiColor: backgroundColor).ignoresSafeArea()
+            Color(uiColor: backgroundColor).ignoresSafeArea().accessibilityIdentifier("全屏歌词")
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button { onClose() } label: {
@@ -1232,7 +1233,6 @@ struct LyricsScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("全屏歌词")
     }
 }
 
