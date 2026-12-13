@@ -227,7 +227,7 @@ MTAudioProcessingTapRef ApuAudioTapCreateFlat(
     callbacks.unprepare = ApuTapUnprepare;
 
     MTAudioProcessingTapRef tap = NULL;
-    OSStatus status = AVAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
+    OSStatus status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
                                                  0 /* no creation flags: single tap, pre/post order irrelevant */, &tap);
     if (status != noErr || !tap) {
         free(st);
