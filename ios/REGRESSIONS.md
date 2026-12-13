@@ -23,7 +23,12 @@
 - 打包（Ken 确认后只推分支不合 main）：ios-package-only run **49086097657** success（headSha=609718f），IPA 3,144,444 字节，SHA256 `7b0106a50cba72020c116d4414e3bf5da3ad056f6f68a14570902d8f92f85f5a`，CRC 通过，包内 `fr.kdns.kenmusic.apu`/0.1.0/**build17**，未签名，已放桌面 `ApuMusic-0.1.0-build17-unsigned.ipa`（workflow 内文件名仍硬编码 build16，桌面副本已按实际 build17 命名）。未跑 XCTest（package-only 流无测试步），真机验收待 Ken 装包。
 - 后续（分支 `fix/fm-quota-messages`，基于本分支未合 main）：播放接口收到服务端 503 `d1_quota_exceeded` 时显示「服务繁忙，稍后重试」并可瞬时重试一次（新增单元测试钉住）；打包 workflow 文件名改读 built app 的实际 `CFBundleVersion`（run 49087122813 success，artifact 已自动命名 build17，未覆盖桌面已交付的 build17 包）。
 
-## Spotify 导入部分成功（分支 build17，本地合并 main 后对齐 build21）：未匹配行灰色保留 + 重新匹配（分支 `fix/spotify-import-match`，基于 origin/main build16）
+## Spotify 导入整单只进前几首：分批匹配 + deferred 重试（分支 `fix/spotify-import-match`，随 build21 打包，未单独出包）
+- 症状：服务端上线后 Ken 在网站导入 40 首只进 6 首。Hark 定位为 Worker 单次请求子请求预算（免费版约 50 个 fetch）在一首多源搜索扇出下前 ~3 首烧光，其余被误报「没收录」；服务端已修预算与 deferred 分类并在预览整单验收（35 matched/5 review/0 missing，见 mhub REGRESSIONS）。
+- 修复：`PlaylistImporter.match` 不再整单一次发，新增 `matchAll`——每批 4 首（`matchBatchSize`）、deferred 行自动进入下一轮重试直到全部有确定结果或整轮无进展（stalls<5)、每批后回调已处理数；导入 sheet 显示「已处理 x/40 首」进度（accessibilityIdentifier「歌单导入进度」）。`rematch`（重新匹配灰行）改走同一分批路径。顺带补上 `MatchedImportItem` 的逐成员初始化（既有 rematch 测试引用了它，该分支从未编译过，build21 CI 会踩到）。
+- 测试：`MusicModelTests` 新增 `testImportMatchAllBatchesAndRetriesDeferredRows`（断言批大小≤4、deferred 重试后 9/9 matched、进度到 9/9）与 `testImportMatchAllStopsWhenRowsStayDeferred`（持续 deferred 时有限轮退出、结果行保留 deferred）。本机 Windows 无 Xcode，XCTest 未运行，随 build21 在 Mac/GitHub CI 补跑；真机由 Hark 的 Pinky 验收。
+
+## build17 Spotify 导入部分成功：未匹配行灰色保留 + 重新匹配（分支 `fix/spotify-import-match`，基于 origin/main build16）
 - 症状：40 首华语新歌歌单导入时英文歌手名/繁体长后缀行大面积 missing 且被直接丢弃，用户看不到是哪首、无法重试；与后端契约不一致时整单停。
 - 修复（后端规则在 mhub `src/import-match.js`，两端共用判档）：`PlaylistImporter.playlistTracks` 逐行保留——matched 行照旧取第一候选，未匹配行以 `playable=false`+`status=missing/review/deferred` 灰色占位行留在歌单原位（`TrackRow` 既有 0.45 透明度 + 新增「暂无音源」字样，队列自动跳过不可播行）；导入摘要改为「导入 X/Y 首，Z 首暂无音源」并逐首列名。歌单页新增「重新匹配」按钮（`重新匹配按钮`，仅有灰行时出现）：只对灰行重跑 match，`applyRematch` 按源 ID 原位替换 newly matched 行、其余不动，结果回写本地歌单。分支上 build 号 16→17；本地合并 main（已含 build19，同机 build20 在途）时对齐为 build21，见合并提交。
 - 测试：`MusicModelTests` 新增 `testImportRetainsMissingRowsAsGreyPlaceholdersInsteadOfDroppingThem`、`testApplyRematchReplacesOnlyPlaceholdersThatNowMatch`，既有 `tracks(from:)` 契约与断言未动。**未运行**：本机 Windows 无 Xcode/Swift，按本任务指示不跑云端 CI，XCTest 与 IPA 均未产出（证据缺口如实标注，待 Mac/模拟器与打包流程补跑）；后端 node 全量 191/191、预览 `fc21fb9f` 真页导入弹窗已验逐行部分成功（见 mhub REGRESSIONS）。
