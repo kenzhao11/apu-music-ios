@@ -158,4 +158,38 @@ final class ApuAudioEffectTests: XCTestCase {
         holder = nil
         XCTAssertEqual(after, before - 1, "ARC release must hand back the creation reference (takeRetainedValue)")
     }
+
+    /// build20: 调试预设只在调试开关打开时出现在设置列表；快捷循环永远不落到它。
+    func testDebugPhoneVisibilityFollowsToggle() {
+        XCTAssertFalse(AudioEffectPreset.settingsVisible(debugEnabled: false).contains(.debugPhone))
+        XCTAssertTrue(AudioEffectPreset.settingsVisible(debugEnabled: true).contains(.debugPhone))
+        XCTAssertEqual(AudioEffectPreset.debugPhone.next(), .studio, "next() from the debug preset returns to the first cycle preset")
+    }
+
+    /// build20: ephemeral 选源用源站 song id 拼 tmp-- selected_id；默认仍用数字行 id。
+    func testPlaybackTargetEphemeralSelection() {
+        let track = Track(id: "938", platform: "tencent", song: "测试歌", singer: "测试歌手",
+                          sourceId: "abc123", selectedId: "938")
+        XCTAssertEqual(PlaybackTarget(track: track).selectedId, "938")
+        XCTAssertEqual(PlaybackTarget(track: track, ephemeralSelection: true).selectedId, "tmp--tencent--abc123")
+        let noSource = Track(id: "939", platform: "tencent", song: "测试歌", singer: "测试歌手", selectedId: "939")
+        XCTAssertEqual(PlaybackTarget(track: noSource, ephemeralSelection: true).selectedId, "939",
+            "no platform source id falls back to the numeric row id")
+    }
+
+    /// build20: 数字任务死于网络/额度（-1008 类）且曲目带源站 id 时，立刻丢弃
+    /// 改建 ephemeral 任务；已是 tmp--、无源站 id、或非网络错误都不改道。
+    func testPrefetchRecoveryRecreatesEphemeralOnlyForDeadNumericTasks() {
+        let numeric = Track(id: "938", platform: "tencent", song: "测试歌", singer: "测试歌手",
+                            sourceId: "abc123", selectedId: "938")
+        XCTAssertTrue(PrefetchRecovery.shouldRecreateEphemeral(error: URLError(.cannotConnectToHost), track: numeric))
+        let alreadyEphemeral = Track(id: "sp1", platform: "tencent", song: "测试歌", singer: "测试歌手",
+                                     sourceId: "abc123", selectedId: "tmp--tencent--abc123")
+        XCTAssertFalse(PrefetchRecovery.shouldRecreateEphemeral(error: URLError(.cannotConnectToHost), track: alreadyEphemeral))
+        let noSource = Track(id: "939", platform: "tencent", song: "测试歌", singer: "测试歌手", selectedId: "939")
+        XCTAssertFalse(PrefetchRecovery.shouldRecreateEphemeral(error: URLError(.cannotConnectToHost), track: noSource))
+        XCTAssertFalse(PrefetchRecovery.shouldRecreateEphemeral(error: PlaybackError.unavailable("x"), track: numeric))
+        XCTAssertTrue(PrefetchRecovery.prefetchUsesEphemeral(track: numeric))
+        XCTAssertFalse(PrefetchRecovery.prefetchUsesEphemeral(track: noSource))
+    }
 }

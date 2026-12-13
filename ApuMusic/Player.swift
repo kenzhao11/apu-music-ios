@@ -97,6 +97,7 @@ final class Player: ObservableObject {
     let lyrics = PlaybackLyrics()
 
     private static let logger = Logger(subsystem: "ApuMusic", category: "playback")
+    private static let effectLogger = Logger(subsystem: "ApuMusic", category: "effect")
     private var playbackQueue = PlaybackQueue()
     private var engine: AVPlayer?
     private var itemStatusObservation: NSKeyValueObservation?
@@ -195,6 +196,7 @@ final class Player: ObservableObject {
     func setEffectPreset(_ preset: AudioEffectPreset) {
         effectPreset = preset
         AudioPreferences.effectPreset = preset
+        Self.effectLogger.info("effect preset changed preset=\(preset.rawValue, privacy: .public) route=\(String(describing: Self.currentAudioRoute()), privacy: .public)")
         applyAudioEffectToCurrentItem()
     }
 
@@ -210,10 +212,28 @@ final class Player: ObservableObject {
         if effectPreset == .custom { applyAudioEffectToCurrentItem() }
     }
 
-    func applyAudioEffectToCurrentItem() {
-        guard let item = engine?.currentItem else { return }
-        let params = AudioPreferences.params(for: Self.currentAudioRoute())
-        AudioEffectTapFactory.apply(params: params, to: item)
+    func applyAudioEffectToCurrentItem(attempt: Int = 0) {
+        let route = Self.currentAudioRoute()
+        let preset = effectPreset
+        guard let item = engine?.currentItem else {
+            Self.effectLogger.error("effect apply skipped reason=noCurrentItem preset=\(preset.rawValue, privacy: .public) route=\(String(describing: route), privacy: .public)")
+            return
+        }
+        let params = AudioPreferences.params(for: route)
+        let applied = AudioEffectTapFactory.apply(params: params, to: item)
+        Self.effectLogger.info("effect apply result preset=\(preset.rawValue, privacy: .public) route=\(String(describing: route), privacy: .public) applied=\(applied, privacy: .public) attempt=\(attempt, privacy: .public)")
+        if !applied, attempt == 0 {
+            // 资产轨道还没加载出来时不要静默直通：加载完成立刻重试一次，
+            // 仍挂不上就在日志里留痕（tap 工厂里记具体原因）。
+            Task { [weak self, weak item] in
+                guard let item else { return }
+                _ = try? await item.asset.load(.tracks)
+                await MainActor.run {
+                    guard let self, self.engine?.currentItem === item else { return }
+                    self.applyAudioEffectToCurrentItem(attempt: 1)
+                }
+            }
+        }
     }
 
     func isUnavailable(_ track: Track) -> Bool {
@@ -367,7 +387,8 @@ final class Player: ObservableObject {
             do {
                 let prepared = try await PlaybackResolver.prepare(
                     track: track, quality: .standard,
-                    createTimeoutInterval: 8, statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
+                    createTimeoutInterval: 8, statusTimeoutInterval: 8, readyDeadlineSeconds: 8,
+                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: track))
                 guard self.selection == selected, self.fmActive, self.current?.id == track.id else { return }
                 self.activePlaybackTaskID = prepared.task.id
                 self.install(prepared)
@@ -410,7 +431,8 @@ final class Player: ObservableObject {
                 guard let self else { return }
                 let prepared = try? await PlaybackResolver.prepare(
                     track: track, quality: .high, createTimeoutInterval: 8,
-                    statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
+                    statusTimeoutInterval: 8, readyDeadlineSeconds: 8,
+                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: track))
                 self.fmPrefetchInFlight.remove(key)
                 guard let prepared, self.fmActive else { return }
                 self.fmPrefetched[key] = (prepared, .now)
@@ -465,7 +487,9 @@ final class Player: ObservableObject {
 
     /// One request for the matched row, exactly like the website. No second
     /// platform, no re-search, no other version of the song.
-    private func resolveAudio(for track: Track, selection selected: UUID) {
+    /// `forceEphemeral` (build20): 死掉的数字预取任务不复用，直接以 tmp--
+    /// 选源新建一个 D1-free 任务（prefetch 任务死于额度 503 时走这里）。
+    private func resolveAudio(for track: Track, selection selected: UUID, forceEphemeral: Bool = false) {
         let key = Self.cacheKey(track: track)
         preparation = Task { [weak self] in
             guard let self else { return }
@@ -478,10 +502,20 @@ final class Player: ObservableObject {
             defer { switchHint.cancel() }
             do {
                 let prepared: PreparedPlayback
-                if self.fmActive, let cached = self.fmPrefetched.removeValue(forKey: key),
+                if self.fmActive, forceEphemeral {
+                    do {
+                        prepared = try await PlaybackResolver.prepare(
+                            track: track, quality: .high, createTimeoutInterval: 8,
+                            statusTimeoutInterval: 8, readyDeadlineSeconds: 8,
+                            ephemeralSelection: true)
+                    } catch {
+                        Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
+                        prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track)
+                    }
+                } else if self.fmActive, !forceEphemeral, let cached = self.fmPrefetched.removeValue(forKey: key),
                    cached.time.duration(to: .now) < .seconds(120) {
                     prepared = cached.playback
-                } else if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < .seconds(120) {
+                } else if let cached = prefetched, !forceEphemeral, cached.key == key, cached.time.duration(to: .now) < .seconds(120) {
                     prefetched = nil
                     prepared = cached.playback
                 } else if self.fmActive {
@@ -495,7 +529,7 @@ final class Player: ObservableObject {
                         prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track)
                     }
                 } else {
-                    prepared = try await Self.prepareWithBoundedRetries(track)
+                    prepared = try await Self.prepareWithBoundedRetries(track, ephemeralSelection: forceEphemeral)
                 }
                 guard !Task.isCancelled, self.selection == selected else { return }
                 self.activePlaybackTaskID = prepared.task.id
@@ -510,13 +544,13 @@ final class Player: ObservableObject {
         }
     }
 
-    private static func prepareWithBoundedRetries(_ track: Track) async throws -> PreparedPlayback {
+    private static func prepareWithBoundedRetries(_ track: Track, ephemeralSelection: Bool = false) async throws -> PreparedPlayback {
         let preferred = AudioPreferences.qualityTier
         // 无损优先：3 秒内起播不了（或直接失败）就降到高品，不拖慢起播。
         if preferred == .lossless || preferred == .hires {
             do {
                 return try await PlaybackResolver.prepare(
-                    track: track, quality: preferred, createTimeoutInterval: 3, statusTimeoutInterval: 4, readyDeadlineSeconds: 3, overallDeadlineSeconds: 3)
+                    track: track, quality: preferred, createTimeoutInterval: 3, statusTimeoutInterval: 4, readyDeadlineSeconds: 3, overallDeadlineSeconds: 3, ephemeralSelection: ephemeralSelection)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 if (error as? PlaybackError)?.isUnplayable == true { throw error }
@@ -526,7 +560,7 @@ final class Player: ObservableObject {
         let firstTier: PlaybackQuality = (preferred == .lossless || preferred == .hires) ? .high : preferred
         var lastError: Error = PlaybackError.unavailable("无法播放当前歌曲")
         for attempt in 0..<2 {
-            do { return try await PlaybackResolver.prepare(track: track, quality: firstTier) }
+            do { return try await PlaybackResolver.prepare(track: track, quality: firstTier, ephemeralSelection: ephemeralSelection) }
             catch {
                 lastError = error
                 if Task.isCancelled { throw CancellationError() }
@@ -678,7 +712,17 @@ final class Player: ObservableObject {
            let current, current.canPlay {
             networkPlaybackRetries += 1
             playbackMessage = "网络连接不稳定，正在重试…"
-            resolveAudio(for: current, selection: selection)
+            // build20: 数字任务死于服务端额度（-1008/503）时立刻丢弃预取缓存，
+            // 直接以 tmp-- 选源新建任务，不先把死任务再试一遍。
+            let forceEphemeral = PrefetchRecovery.shouldRecreateEphemeral(error: failure, track: current)
+            if forceEphemeral {
+                Self.logger.error("discarding dead numeric playback task, recreating ephemeral track=\(current.id, privacy: .private)")
+                let key = Self.cacheKey(track: current)
+                fmPrefetched.removeValue(forKey: key)
+                if prefetched?.key == key { prefetched = nil }
+                prefetchTrackID = nil
+            }
+            resolveAudio(for: current, selection: selection, forceEphemeral: forceEphemeral)
             return
         }
         reportPlaybackFailure(failure, skipToNext: true)
@@ -901,7 +945,9 @@ final class Player: ObservableObject {
         prefetchTrackID = next.id
         prefetchTask = Task { [weak self] in
             guard let self else { return }
-            guard let prepared = try? await PlaybackResolver.prepare(track: next, quality: qualityTier),
+            guard let prepared = try? await PlaybackResolver.prepare(
+                    track: next, quality: qualityTier,
+                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: next)),
                   !Task.isCancelled else { return }
             self.prefetched = (key, prepared, .now)
         }
