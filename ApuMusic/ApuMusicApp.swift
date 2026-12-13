@@ -33,20 +33,20 @@ struct MusicShell: View {
     @State private var selectedTab = 0
     @State private var playerPresented = false
     private let tabs: [(String, String, Int)] = [
-        ("house", "首页", 0), ("safari", "探索", 1), ("magnifyingglass", "搜索", 2), ("square.stack", "我的收藏", 3)
+        ("house", "首页", 0), ("disc", "FM", 1), ("magnifyingglass", "搜索", 2), ("square.stack", "我的收藏", 3)
     ]
     var body: some View {
         VStack(spacing: 0) {
             Group {
                 switch selectedTab {
                 case 0: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { selectedTab = 2 })
-                case 1: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { selectedTab = 2 })
+                case 1: FmScreen()
                 case 2: SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { selectedTab = 0 })
                 default: LibraryScreen(openPlayer: { playerPresented = true })
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let current = player.current {
+            if let current = player.current, !(selectedTab == 1 && player.fmActive) {
                 Button { playerPresented = true } label: {
                     HStack(spacing: 11) {
                         Artwork(url: current.artworkURL(tier: "medium"), fallbackURL: current.artworkURL(tier: "small"), size: 42, track: current)
