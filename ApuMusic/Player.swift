@@ -605,7 +605,7 @@ final class Player: ObservableObject {
         completenessVerified = false
         loadedItemDuration = 0
 
-                Self.logger.info("playback queue stage=item-created url_host=\(item.url?.host() ?? "-", privacy: .public) url_path=\(item.url?.path() ?? "-", privacy: .public)")
+                Self.logger.info("playback queue stage=item-created url_host=\((item.asset as? AVURLAsset)?.url.host() ?? "-", privacy: .public) url_path=\((item.asset as? AVURLAsset)?.url.path() ?? "-", privacy: .public)")
         itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, self.engine?.currentItem === item else { return }
@@ -985,7 +985,7 @@ final class Player: ObservableObject {
             guard let item else { return }
             _ = try? await item.asset.load(.tracks)
             await MainActor.run {
-                guard let item, item.asset.tracks(withMediaType: .audio).first != nil else { return }
+                guard item.asset.tracks(withMediaType: .audio).first != nil else { return }
                 AudioEffectTapFactory.apply(params: AudioPreferences.params(for: Player.currentAudioRoute()), to: item)
             }
         }
