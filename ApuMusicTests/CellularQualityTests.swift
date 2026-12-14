@@ -51,8 +51,8 @@ final class CellularQualityTests: XCTestCase {
         XCTAssertTrue(CellularQualityPolicy.shouldDiscardPrefetched(quality: .high, bitrate: 900_000, expensive: true, pref: .cap320))
         XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .high, bitrate: 320_000, expensive: true, pref: .cap320))
         XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .standard, bitrate: 128_000, expensive: true, pref: .cap320))
-        XCTAssertFalse("Wi-Fi 下保留无损预取", CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: nil, expensive: false, pref: .cap320))
-        XCTAssertFalse("跟随 Wi-Fi 时保留无损预取", CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: nil, expensive: true, pref: .followWifi))
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: nil, expensive: false, pref: .cap320), "Wi-Fi 下保留无损预取")
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: nil, expensive: true, pref: .followWifi), "跟随 Wi-Fi 时保留无损预取")
     }
 
     // MARK: - 日志口径
