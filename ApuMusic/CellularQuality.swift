@@ -33,9 +33,26 @@ enum CellularQualityPolicy {
 
     static func shouldDiscardPrefetched(quality: PlaybackQuality, bitrate: Int?, expensive: Bool, pref: CellularQualityPreference) -> Bool {
         guard isCapped(expensive: expensive, pref: pref) else { return false }
-        if quality == .hires || quality == .lossless { return true }
-        if let bitrate, bitrate > 320_000 { return true }
-        return false
+        // 实际码率优先：源实际 ≤320k 时不论任务档位都保留（不升档、不误处理）；
+        // 只有实际码率缺失时才按任务档位保守判断。
+        if let bitrate { return bitrate > 320_000 }
+        return quality == .hires || quality == .lossless
+    }
+
+    static func qualityRank(_ quality: PlaybackQuality) -> Int {
+        switch quality {
+        case .standard: return 0
+        case .high: return 1
+        case .lossless: return 2
+        case .hires: return 3
+        }
+    }
+
+    /// 切回 Wi-Fi：流量期按封顶档位预取的任务档位低于用户请求档位时丢弃，
+    /// 由调用方按用户档位重预取；不低于用户档位的保留。按任务档位判断而非
+    /// 实际码率：源实际低码率（任务已是 lossless 请求）重取也不会升档，不浪费。
+    static func shouldDiscardPrefetchedOnWifiRestore(quality: PlaybackQuality, requested: PlaybackQuality) -> Bool {
+        qualityRank(quality) < qualityRank(requested)
     }
 
     static func logLine(requested: PlaybackQuality, expensive: Bool, pref: CellularQualityPreference) -> String {

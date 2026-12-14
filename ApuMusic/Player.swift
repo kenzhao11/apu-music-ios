@@ -235,33 +235,66 @@ final class Player: ObservableObject {
         guard expensive != expensiveNetwork else { return }
         expensiveNetwork = expensive
         Self.logger.info("\(CellularQualityPolicy.logLine(requested: self.qualityTier, expensive: expensive, pref: self.cellularQualityPreference), privacy: .public)")
-        // 切回 Wi-Fi 不动任何预取：下一首解析时自然恢复用户档位。
-        guard expensive else { return }
-        discardCellularPrefetches()
+        if expensive {
+            discardCellularPrefetches()
+        } else {
+            // 切回 Wi-Fi：丢弃流量期按 320k 预取的下一首，按用户档位重预取。
+            discardPrefetchesBelowRequestedOnWifiRestore()
+        }
     }
 
-    private func shouldDiscardPrefetchedPlayback(_ prepared: PreparedPlayback) -> Bool {
+    private func shouldDiscardPrefetchedPlayback(_ prepared: PreparedPlayback, requested: PlaybackQuality) -> Bool {
         let tier = prepared.task.quality.flatMap(PlaybackQuality.init(rawValue:)) ?? .high
-        return CellularQualityPolicy.shouldDiscardPrefetched(
-            quality: tier, bitrate: prepared.task.bitrate,
-            expensive: expensiveNetwork, pref: cellularQualityPreference)
+        if expensiveNetwork {
+            return CellularQualityPolicy.shouldDiscardPrefetched(
+                quality: tier, bitrate: prepared.task.bitrate,
+                expensive: true, pref: cellularQualityPreference)
+        }
+        return CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(
+            quality: tier, requested: requested)
+    }
+
+    /// 普通队列下一首：按用户档位判断。
+    private func shouldDiscardPrefetchedPlayback(_ prepared: PreparedPlayback) -> Bool {
+        shouldDiscardPrefetchedPlayback(prepared, requested: qualityTier)
+    }
+
+    /// FM 预取固定走 320k（.high），不按用户档位丢弃。
+    private func shouldDiscardFmPrefetchedPlayback(_ prepared: PreparedPlayback) -> Bool {
+        shouldDiscardPrefetchedPlayback(prepared, requested: .high)
     }
 
     /// build22: 切到流量时丢弃高于 320k 的预取（含已 prime 的 item），并立即
      /// 按封顶档位重新预取下一首；正在播的歌不受影响。
     private func discardCellularPrefetches() {
-        for key in Array(fmPrefetched.keys) where shouldDiscardPrefetchedPlayback(fmPrefetched[key]!.playback) {
+        _ = discardPrefetches(matchingFm: shouldDiscardFmPrefetchedPlayback, matchingRegular: shouldDiscardPrefetchedPlayback)
+        prefetchNextTrack()
+        prefetchFmTracks()
+    }
+
+    /// build22 复审：切回 Wi-Fi 时丢弃低于用户请求档位的预取并重预取；
+    /// 没有可丢弃的预取时不动缓存，避免多余重解析。
+    private func discardPrefetchesBelowRequestedOnWifiRestore() {
+        guard discardPrefetches(matchingFm: shouldDiscardFmPrefetchedPlayback, matchingRegular: shouldDiscardPrefetchedPlayback) else { return }
+        prefetchNextTrack()
+        prefetchFmTracks()
+    }
+
+    private func discardPrefetches(matchingFm fmPredicate: (PreparedPlayback) -> Bool, matchingRegular regularPredicate: (PreparedPlayback) -> Bool) -> Bool {
+        var discarded = false
+        for key in Array(fmPrefetched.keys) where fmPredicate(fmPrefetched[key]!.playback) {
             fmPrefetched.removeValue(forKey: key)
             primedItems.removeValue(forKey: key)
+            discarded = true
         }
-        if let cached = prefetched, shouldDiscardPrefetchedPlayback(cached.playback) {
+        if let cached = prefetched, regularPredicate(cached.playback) {
             prefetched = nil
             primedItems.removeValue(forKey: cached.key)
             prefetchTask?.cancel()
             prefetchTrackID = nil
+            discarded = true
         }
-        prefetchNextTrack()
-        prefetchFmTracks()
+        return discarded
     }
 
     func setEffectPreset(_ preset: AudioEffectPreset) {
@@ -485,7 +518,7 @@ final class Player: ObservableObject {
             let track = playbackQueue.tracks[candidateIndex]
             guard track.canPlay, !isUnavailable(track) else { continue }
             let key = Self.cacheKey(track: track)
-            if let cached = fmPrefetched[key], cached.time.duration(to: .now) < .seconds(120), !shouldDiscardPrefetchedPlayback(cached.playback) { continue }
+            if let cached = fmPrefetched[key], cached.time.duration(to: .now) < .seconds(120), !shouldDiscardFmPrefetchedPlayback(cached.playback) { continue }
             if let cached = prefetched, cached.key == key { continue }
             guard !fmPrefetchInFlight.contains(key) else { continue }
             fmPrefetchInFlight.insert(key)
@@ -564,7 +597,7 @@ final class Player: ObservableObject {
             }
             defer { switchHint.cancel() }
             // build22: 高于 320k 的预取在流量封顶下不复用，直接重新解析。
-            if let cached = self.fmPrefetched[key], self.shouldDiscardPrefetchedPlayback(cached.playback) {
+            if let cached = self.fmPrefetched[key], self.shouldDiscardFmPrefetchedPlayback(cached.playback) {
                 self.fmPrefetched.removeValue(forKey: key)
                 self.primedItems.removeValue(forKey: key)
             }
