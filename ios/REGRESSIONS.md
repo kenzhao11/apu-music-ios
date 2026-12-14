@@ -1,5 +1,9 @@
 # iOS 已修复问题
 
+## build22：FM 最近 100 首记忆（分支 `fix/build22-fm-recent`，基于 `fix/build22-cellular-cap` 2500e74，并入 build22）
+- 规则（Ken 三端统一，洗牌算法不动）：每首歌开始播就把 spotify_id 记进 `FmRecentStore`（UserDefaults `fmRecentIDs.v1`，去重放最前、上限 100 只存 ID）；`FmQueue.shuffledPool` 新增 `recentIDs` 参数，洗完牌（及轮末重洗避开首曲交换后）把它们稳定挪到队尾，eligible 池子 ≥200 才挪、<200 原样；`beginFmRound` 打日志 `fm shuffle round=… pool=… recent=… moved_to_tail=…`。记录点在 `prepareCurrent` FM 模式下选曲时（不等播完）。服务端零改动、零新增 D1 读行。
+- 测试（红测 c3f2562，CI run 49258692117 红：recentIDs/FmRecentStore 未定义编译失败）：`ApuFmTests` 新增 3 条（886 池 recent100 不出现在前 786 位且轮内无重复、<200 不挪、store 去重/上限 100）。修复 ae4aea7；**CI 全绿 run 49260361823（106 单元 + 7 UI 共 113 条，0 失败）**，含打包步骤（workflow artifact）。未合 main、未上生产；待审核开发复审后并入 build22 分支。
+
 ## build22：流量下自动降 320k（Ken 要求双端同步；分支 `fix/build22-cellular-cap`，基底 main 已含 build21 的 launch-to-first-audio 口径修正 7b69a2f，随 build22 一起出包）
 - 规则：NWPathMonitor 判定流量——`path.isExpensive` 或 `path.usesInterfaceType(.cellular)` 即算（含手机热点）；流量且偏好=320k（默认）时请求档位封顶 .high(320k)，standard 保持原样不升档；Wi-Fi 按用户音质设置（默认无损）不变；「移动网络音质」选跟随 Wi-Fi 时流量下也不封顶。封顶只在每次解析时评估（`CellularQualityPolicy.effectiveQuality`），中途切网不打断正在播的歌，下一首生效，切回 Wi-Fi 下一首恢复；切到流量时 `discardCellularPrefetches` 丢弃高于 320k 的 FM/普通预取（含已 prime 的 AVPlayerItem）并按封顶档位重新预取；复用缓存前同样按策略丢弃。FM 本就固定 .high 解析，封顶对 FM 为恒等（预取丢弃仍按 bitrate>320k 兜底）。已下载本地文件走 `DownloadStore.localURL` 不受影响。设置页「音质」区新增「移动网络音质」Picker（320k（默认）/跟随 Wi-Fi，`AudioPreferences.cellularQuality` 持久化，默认 cap320）。播放页码率角标按既有实际格式/码率显示，解析档位被封顶后角标即 320k；`install` 的档位回退改用封顶后档位。每次解析与网络切换打 `quality network=cellular|wifi cap=320k|none requested=<用户档> actual=<实际档>`。
 - 测试（先行 `ae10803`，CI run 49233611499 红：CellularQualityPolicy 未定义编译失败）：新增 `CellularQualityTests` 9 条（流量判定、封顶 lossless/hires→high、≤320k 保持、Wi-Fi 不封顶、跟随 Wi-Fi 开关、切回恢复、预取丢弃矩阵、日志口径、偏好默认）。实现 `ccd0e54`；build 号 21→22（project.yml 三处）。
