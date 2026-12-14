@@ -925,6 +925,13 @@ struct AudioSettingsScreen: View {
                     Text("无损").tag(PlaybackQuality.lossless)
                 }
                 .accessibilityIdentifier("音质选择")
+                Picker("移动网络音质", selection: Binding(
+                    get: { player.cellularQualityPreference },
+                    set: { player.setCellularQualityPreference($0) })) {
+                    Text("320k（默认）").tag(CellularQualityPreference.cap320)
+                    Text("跟随 Wi-Fi").tag(CellularQualityPreference.followWifi)
+                }
+                .accessibilityIdentifier("移动网络音质选择")
                 Text("实际音质由音源决定，界面会按当前歌曲显示小标。")
                     .font(.caption).foregroundStyle(.secondary)
             }

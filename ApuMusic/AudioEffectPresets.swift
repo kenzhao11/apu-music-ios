@@ -220,6 +220,17 @@ enum AudioPreferences {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: qualityKey) }
     }
 
+    /// build22: 移动网络音质偏好，未设置过时默认 cap320（流量下封顶 320k）。
+    static let cellularQualityDefault: CellularQualityPreference = .cap320
+    private static let cellularQualityKey = "audio.cellularQuality"
+    static var cellularQuality: CellularQualityPreference {
+        get {
+            let raw = UserDefaults.standard.string(forKey: cellularQualityKey) ?? ""
+            return CellularQualityPreference(rawValue: raw) ?? cellularQualityDefault
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: cellularQualityKey) }
+    }
+
     static var effectPreset: AudioEffectPreset {
         get {
             let raw = UserDefaults.standard.string(forKey: presetKey) ?? ""
