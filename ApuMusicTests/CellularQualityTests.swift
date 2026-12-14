@@ -55,6 +55,29 @@ final class CellularQualityTests: XCTestCase {
         XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: nil, expensive: true, pref: .followWifi), "跟随 Wi-Fi 时保留无损预取")
     }
 
+    /// 审核复审：实际码率优先于任务档位。lossless/hires 任务但源实际 ≤320k 时
+    /// 不丢弃（不升档、不误处理）；实际 >320k 才丢弃；实际缺失才按档位保守判断。
+    func testPrefetchedDiscardPrefersActualBitrateOverTier() {
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: 128_000, expensive: true, pref: .cap320), "lossless 任务实际 128k 保留")
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: 256_000, expensive: true, pref: .cap320), "lossless 任务实际 256k 保留")
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .hires, bitrate: 256_000, expensive: true, pref: .cap320), "hires 任务实际 256k 保留")
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: 320_000, expensive: true, pref: .cap320))
+        XCTAssertTrue(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: 900_000, expensive: true, pref: .cap320), "实际 >320k 丢弃")
+        XCTAssertTrue(CellularQualityPolicy.shouldDiscardPrefetched(quality: .lossless, bitrate: nil, expensive: true, pref: .cap320), "实际缺失时按档位保守丢弃")
+    }
+
+    /// 审核复审：切回 Wi-Fi 后，流量期按 320k 预取的下一首（任务档位低于
+    /// 用户请求档位）须丢弃并按用户档位重预取；不低于用户档位的保留。
+    func testWifiRestoreDiscardsPrefetchBelowRequestedTier() {
+        XCTAssertTrue(CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(quality: .high, requested: .lossless), "流量期 320k 预取切回 Wi-Fi 丢弃重取")
+        XCTAssertTrue(CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(quality: .standard, requested: .lossless))
+        XCTAssertTrue(CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(quality: .high, requested: .hires))
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(quality: .lossless, requested: .lossless), "已是用户档位保留")
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(quality: .hires, requested: .lossless), "高于用户档位保留")
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(quality: .high, requested: .high))
+        XCTAssertFalse(CellularQualityPolicy.shouldDiscardPrefetchedOnWifiRestore(quality: .standard, requested: .standard))
+    }
+
     // MARK: - 日志口径
 
     func testLogLineShowsNetworkCapRequestedActual() {
