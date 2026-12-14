@@ -95,6 +95,24 @@ final class CellularQualityTests: XCTestCase {
             "quality network=cellular cap=320k requested=standard actual=standard")
     }
 
+    /// 审核复审：用户音质偏好变更（Player.setQualityTier）须打 quality 日志，
+    /// 且日志里的 requested 是变更后的新档位、actual 按当前网络/移动偏好封顶
+    /// 后生效；此前 setQualityTier 只写偏好不打日志。
+    func testQualityTierChangeLogLineUsesNewTier() {
+        XCTAssertEqual(
+            CellularQualityPolicy.logLineForQualityTierChange(newTier: .lossless, expensive: false, pref: .cap320),
+            "quality network=wifi cap=none requested=lossless actual=lossless")
+        XCTAssertEqual(
+            CellularQualityPolicy.logLineForQualityTierChange(newTier: .lossless, expensive: true, pref: .cap320),
+            "quality network=cellular cap=320k requested=lossless actual=high")
+        XCTAssertEqual(
+            CellularQualityPolicy.logLineForQualityTierChange(newTier: .standard, expensive: true, pref: .cap320),
+            "quality network=cellular cap=320k requested=standard actual=standard")
+        XCTAssertEqual(
+            CellularQualityPolicy.logLineForQualityTierChange(newTier: .high, expensive: false, pref: .cap320),
+            "quality network=wifi cap=none requested=high actual=high")
+    }
+
     // MARK: - 偏好默认值
 
     func testCellularPreferenceDefaultsToCap320AndToleratesGarbage() {
