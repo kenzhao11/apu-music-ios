@@ -1,9 +1,15 @@
 import AVFoundation
 import Foundation
+import MediaToolbox
+import OSLog
 
 /// 把当前音效预设挂到 AVPlayerItem 上（MTAudioProcessingTap）。
 /// 预设为「关闭」或建 tap 失败时卸下 audioMix，回到原始直通。
+/// build20: 每条失败路径都打 effect 日志（原因 public），不再静默直通——
+/// 真机验收时按 subsystem=ApuMusic/category=effect 抓日志即可定位。
 enum AudioEffectTapFactory {
+    static let effectLogger = Logger(subsystem: "ApuMusic", category: "effect")
+
     static func makeTap(params: EffectParams) -> MTAudioProcessingTap? {
         let bands = Array(params.bands.prefix(12))
         let freqs = bands.map(\.frequency)
@@ -30,7 +36,7 @@ enum AudioEffectTapFactory {
             }
         }
         // ApuAudioTapCreateFlat 遵循 Create 规则返回 +1 引用：用 takeRetainedValue
-        // 把创建引用转移给 ARC，ARC 释放时自动 CFRelease（走 unprepare 释放状态）；
+        // 把创建引用转移给 ARC，ARC 释放时自动 CFRelease（走 finalize 释放状态）；
         // audioMix 的 inputParameters 会再 retain 一次，替换 audioMix 后旧 tap 才能回收。
         return raw?.takeRetainedValue()
     }
@@ -44,25 +50,32 @@ enum AudioEffectTapFactory {
     static func apply(params: EffectParams, to item: AVPlayerItem) -> Bool {
         if isBypass(params) {
             item.audioMix = nil
+            effectLogger.info("effect apply bypass (直通) bands=0")
             return true
         }
-        guard let track = item.asset.tracks(withMediaType: .audio).first else { return false }
+        guard let track = item.asset.tracks(withMediaType: .audio).first else {
+            effectLogger.error("effect apply failed reason=noAudioTrack bands=\(params.bands.count, privacy: .public) itemStatus=\(item.status.rawValue, privacy: .public)")
+            return false
+        }
         guard let tap = makeTap(params: params) else {
             item.audioMix = nil
+            effectLogger.error("effect apply failed reason=makeTapFailed bands=\(params.bands.count, privacy: .public) makeupDB=\(params.makeupDB, privacy: .public)")
             return false
         }
         let mix = AVMutableAudioMix()
         let input = AVMutableAudioMixInputParameters(track: track)
-        // `audioTap` is an Objective-C-only setter in the Swift overlay;
-        // call it through the runtime selector.
-        let setTap = Selector(("setAudioTap:"))
-        guard input.responds(to: setTap) else {
-            item.audioMix = nil
-            return false
-        }
-        input.perform(setTap, with: tap)
+        // build21: 不要用 responds/perform 运行时探测——真机与模拟器上
+        // responds(to: "setAudioTap:") 都返回 false，build19/20 的 tap
+        // 从未挂上（Ken 听不出音效）。正确 API 是 audioTapProcessor
+        // （setter setAudioTapProcessor:，Apple 文档 AVMutableAudioMix-
+        // InputParameters → Getting an audio tap）；audioTap/setAudioTap:
+        // 这两个名字不存在（runs 49127899245/49130186409 编译错误为证）。
+        // makeTap 已按 Create 规则 takeRetainedValue，audioTapProcessor
+        // setter 持有引用后本地强引用释放即平衡，不重复 release。
+        input.audioTapProcessor = tap
         mix.inputParameters = [input]
         item.audioMix = mix
+        effectLogger.info("effect apply ok bands=\(params.bands.count, privacy: .public) makeupDB=\(params.makeupDB, privacy: .public) widen=\(params.widen, privacy: .public) virtualBass=\(params.virtualBass, privacy: .public)")
         return true
     }
 }

@@ -16,10 +16,18 @@ struct PlaybackTarget: Equatable {
     var quality: PlaybackQuality
     var streamingMode: String?
 
-    init(track: Track, quality: PlaybackQuality = .siteQuality) {
+    /// `ephemeralSelection` (build20): post the tmp-- ephemeral selected_id
+    /// (from the track's platform source id) instead of its numeric row id,
+    /// so the returned task stays D1-free at status/audio time even if the
+    /// D1 row-read quota dies between prefetch and playback.
+    init(track: Track, quality: PlaybackQuality = .siteQuality, ephemeralSelection: Bool = false) {
         self.platform = track.platform
         self.query = track.song
-        self.selectedId = track.playbackSelectionID
+        if ephemeralSelection, let sourceId = track.sourceId, !sourceId.isEmpty, !track.platform.isEmpty {
+            self.selectedId = FmPoolTrack.ephemeralSelectedID(platform: track.platform, sourceID: sourceId)
+        } else {
+            self.selectedId = track.playbackSelectionID
+        }
         self.quality = quality
         // The app always uses the backend's native `audio_url` and never the
         // website's WebAssembly packet transport, so it asks for the default
@@ -52,17 +60,19 @@ enum PlaybackResolver {
     /// the wait stage after creation.
     static func prepare(track: Track, quality: PlaybackQuality = .siteQuality, forDownload: Bool = false,
                         createTimeoutInterval: TimeInterval = 30, statusTimeoutInterval: TimeInterval = 20,
-                        readyDeadlineSeconds: Int64 = 240, overallDeadlineSeconds: TimeInterval? = nil) async throws -> PreparedPlayback {
+                        readyDeadlineSeconds: Int64 = 240, overallDeadlineSeconds: TimeInterval? = nil,
+                        ephemeralSelection: Bool = false) async throws -> PreparedPlayback {
         if let overallDeadlineSeconds {
             let deadline = ContinuousClock.now + .seconds(overallDeadlineSeconds)
             return try await withOverallDeadline(deadline) {
                 try await prepare(track: track, quality: quality, forDownload: forDownload,
                                   createTimeoutInterval: min(createTimeoutInterval, overallDeadlineSeconds), statusTimeoutInterval: statusTimeoutInterval,
-                                  readyDeadlineSeconds: readyDeadlineSeconds, overallDeadlineSeconds: nil)
+                                  readyDeadlineSeconds: readyDeadlineSeconds, overallDeadlineSeconds: nil,
+                                  ephemeralSelection: ephemeralSelection)
             }
         }
         let started = Date()
-        let target = PlaybackTarget(track: track, quality: quality)
+        let target = PlaybackTarget(track: track, quality: quality, ephemeralSelection: ephemeralSelection)
         let created = try await MusicAPI.createPlayback(target.request, timeoutInterval: createTimeoutInterval).task
         logger.info("playback prepare stage=create task=\(created.id, privacy: .private) state=\(created.status, privacy: .public) ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
         let waitStarted = Date()
@@ -159,5 +169,24 @@ enum PlaybackResolver {
         }
         logger.error("playback prepare stage=deadline task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) seconds=\(readyDeadlineSeconds)")
         throw URLError(.timedOut)
+    }
+}
+
+/// build20 切歌提速：预取的数字任务在播放时死于 D1 额度 503（AVPlayer -1008）
+/// 时立刻丢弃它、改用 ephemeral（tmp--）选源新建任务——tmp 任务的
+/// 状态/音频路径不读 D1，额度耗尽时照样可播，不再先试一次再失败。
+enum PrefetchRecovery {
+    static func shouldRecreateEphemeral(error: Error, track: Track) -> Bool {
+        let startupTimedOut = (error as? PlaybackError)?.localizedDescription.contains("超时") == true
+        guard PlaybackFailure.isNetwork(error) || startupTimedOut else { return false }
+        guard let sourceId = track.sourceId, !sourceId.isEmpty, !track.platform.isEmpty else { return false }
+        // 已经是 tmp-- 选源就没必要换：普通重试新建任务即可。
+        return !track.playbackSelectionID.hasPrefix("tmp--")
+    }
+
+    /// 预取时优先 ephemeral 选源（有源站 song id 才行；没有就走数字行）。
+    static func prefetchUsesEphemeral(track: Track) -> Bool {
+        guard let sourceId = track.sourceId, !sourceId.isEmpty, !track.platform.isEmpty else { return false }
+        return true
     }
 }

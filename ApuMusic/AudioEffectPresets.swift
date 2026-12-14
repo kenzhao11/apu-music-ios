@@ -15,17 +15,24 @@ enum AudioEffectPreset: String, CaseIterable, Identifiable {
     case bass = "低音增强"
     case vocal = "人声"
     case custom = "自定义"
+    /// build20 调试预设：极端 EQ「电话音」，藏在开关后，只用来一耳朵确认 tap 生效。
+    case debugPhone = "电话音（调试）"
     case off = "关闭"
 
     var id: String { rawValue }
 
-    /// 快捷按钮循环顺序（关闭在最后）。
+    /// 快捷按钮循环顺序（关闭在最后；调试预设不参与循环）。
     static let cycleOrder: [AudioEffectPreset] = [.studio, .warm, .panorama, .speakerBoost, .bass, .vocal, .custom, .off]
 
     func next() -> AudioEffectPreset {
         let order = Self.cycleOrder
-        let index = order.firstIndex(of: self) ?? 0
+        guard let index = order.firstIndex(of: self) else { return .studio }
         return order[(index + 1) % order.count]
+    }
+
+    /// 设置页可见预设：调试预设只在调试开关打开时出现。
+    static func settingsVisible(debugEnabled: Bool) -> [AudioEffectPreset] {
+        allCases.filter { $0 != .debugPhone || debugEnabled }
     }
 }
 
@@ -63,44 +70,78 @@ enum AudioEffectPresets {
             return EffectParams(bands: [], thresholdDB: 0, ratio: 1, attackMs: 10, releaseMs: 200,
                                   makeupDB: 0, widen: 0, crossfeed: 0, virtualBass: 0, ceilingDB: -1.0)
         case .studio:
+            if route == .speaker {
+                // build20 真机反馈：旧外放版把增益堆在 105Hz，手机扬声器放不出来、
+                // 听着和关闭一样。外放版改为 200Hz–6kHz 可闻调整（3kHz 提升、
+                // 6kHz 小提、顶部仍平缓下降），低架只到 200Hz。
+                return EffectParams(bands: [
+                    EQBand(frequency: 200, gainDB: 3.0, q: 0.8, kind: .lowShelf),
+                    EQBand(frequency: 300, gainDB: -1.0, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 1000, gainDB: 1.0, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 3000, gainDB: 4.0, q: 1.1, kind: .peaking),
+                    EQBand(frequency: 6000, gainDB: 2.0, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 10000, gainDB: -2.5, q: 0.7, kind: .highShelf),
+                ], thresholdDB: -18, ratio: 2, attackMs: 10, releaseMs: 180, makeupDB: 3)
+            }
             // 哈曼式目标的听感方向：低频架提升、中频平直、3kHz 适度提升、顶部平缓下降。
-            // 外放版按手机扬声器修正，低频提升更保守。
-            var p = EffectParams(bands: [
-                EQBand(frequency: 105, gainDB: route == .speaker ? 4.0 : 5.0, q: 0.8, kind: .lowShelf),
+            return EffectParams(bands: [
+                EQBand(frequency: 105, gainDB: 5.0, q: 0.8, kind: .lowShelf),
                 EQBand(frequency: 300, gainDB: -0.5, q: 0.9, kind: .peaking),
                 EQBand(frequency: 1000, gainDB: 0.5, q: 0.9, kind: .peaking),
                 EQBand(frequency: 3000, gainDB: 2.5, q: 1.1, kind: .peaking),
-                EQBand(frequency: 10000, gainDB: route == .speaker ? -2.5 : -1.5, q: 0.7, kind: .highShelf),
+                EQBand(frequency: 10000, gainDB: -1.5, q: 0.7, kind: .highShelf),
             ], thresholdDB: -18, ratio: 2, attackMs: 10, releaseMs: 180, makeupDB: 2.5)
-            p.ceilingDB = -1.2
-            return p
         case .warm:
+            if route == .speaker {
+                // 温暖感放进 250–1000Hz 的中频（扬声器可闻），高频多切一点。
+                return EffectParams(bands: [
+                    EQBand(frequency: 250, gainDB: 2.5, q: 0.8, kind: .lowShelf),
+                    EQBand(frequency: 500, gainDB: 3.5, q: 0.9, kind: .peaking),
+                    EQBand(frequency: 1000, gainDB: 0.5, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 3000, gainDB: -1.5, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 6000, gainDB: -3.0, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 8000, gainDB: -2.0, q: 0.7, kind: .highShelf),
+                ], thresholdDB: -20, ratio: 1.8, attackMs: 15, releaseMs: 220, makeupDB: 2)
+            }
             return EffectParams(bands: [
-                EQBand(frequency: 200, gainDB: route == .speaker ? 2.5 : 2.0, q: 0.8, kind: .lowShelf),
-                EQBand(frequency: 400, gainDB: route == .speaker ? 1.8 : 1.5, q: 0.8, kind: .peaking),
+                EQBand(frequency: 200, gainDB: 2.0, q: 0.8, kind: .lowShelf),
+                EQBand(frequency: 400, gainDB: 1.5, q: 0.8, kind: .peaking),
                 EQBand(frequency: 3000, gainDB: -0.5, q: 0.9, kind: .peaking),
                 EQBand(frequency: 6000, gainDB: -2.0, q: 1.0, kind: .peaking),
                 EQBand(frequency: 8000, gainDB: -1.5, q: 0.7, kind: .highShelf),
             ], thresholdDB: -20, ratio: 1.8, attackMs: 15, releaseMs: 220, makeupDB: 1.5)
         case .panorama:
             // 全景：M/S 展宽 + 多段压缩做响度均衡；耳机版加交叉馈送防脑内感。
+            if route == .speaker {
+                var p = EffectParams(bands: [
+                    EQBand(frequency: 200, gainDB: 2.5, q: 0.8, kind: .lowShelf),
+                    EQBand(frequency: 1000, gainDB: 2.0, q: 0.9, kind: .peaking),
+                    EQBand(frequency: 3000, gainDB: 3.5, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 6000, gainDB: 1.5, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 12000, gainDB: 0.5, q: 0.7, kind: .highShelf),
+                ], thresholdDB: -20, ratio: 3, attackMs: 15, releaseMs: 250, makeupDB: 4.5)
+                p.widen = 0.4
+                p.virtualBass = 0.25
+                return p
+            }
             var p = EffectParams(bands: [
-                EQBand(frequency: 100, gainDB: route == .speaker ? 3.5 : 3.0, q: 0.8, kind: .lowShelf),
-                EQBand(frequency: 250, gainDB: route == .speaker ? 1.5 : 1.0, q: 0.9, kind: .peaking),
+                EQBand(frequency: 100, gainDB: 3.0, q: 0.8, kind: .lowShelf),
+                EQBand(frequency: 250, gainDB: 1.0, q: 0.9, kind: .peaking),
                 EQBand(frequency: 3000, gainDB: 2.0, q: 1.0, kind: .peaking),
                 EQBand(frequency: 12000, gainDB: 0.5, q: 0.7, kind: .highShelf),
             ], thresholdDB: -20, ratio: 3, attackMs: 15, releaseMs: 250, makeupDB: 4)
-            p.widen = route == .speaker ? 0.35 : 0.18
-            p.crossfeed = route == .speaker ? 0 : 0.12
-            p.virtualBass = route == .speaker ? 0.1 : 0
+            p.widen = 0.18
+            p.crossfeed = 0.12
             return p
         case .speakerBoost:
-            // 外放增强：补 80–250Hz 与 2–4kHz，虚拟低音 + 轻度压缩提响度。
+            // 外放增强：200Hz–4kHz 大幅可闻提升 + 虚拟低音谐波 + 压缩提响度；
+            // 不再往 150Hz 以下堆增益（扬声器放不出来）。
             var p = EffectParams(bands: route == .speaker ? [
-                EQBand(frequency: 150, gainDB: 4.0, q: 0.8, kind: .lowShelf),
-                EQBand(frequency: 250, gainDB: 2.5, q: 0.9, kind: .peaking),
-                EQBand(frequency: 3000, gainDB: 3.0, q: 1.0, kind: .peaking),
-                EQBand(frequency: 6000, gainDB: 1.0, q: 1.0, kind: .peaking),
+                EQBand(frequency: 200, gainDB: 3.0, q: 0.9, kind: .peaking),
+                EQBand(frequency: 500, gainDB: 3.0, q: 0.9, kind: .peaking),
+                EQBand(frequency: 2000, gainDB: 3.0, q: 1.0, kind: .peaking),
+                EQBand(frequency: 4000, gainDB: 2.5, q: 1.0, kind: .peaking),
+                EQBand(frequency: 8000, gainDB: 1.0, q: 0.7, kind: .highShelf),
             ] : [
                 EQBand(frequency: 120, gainDB: 2.5, q: 0.8, kind: .lowShelf),
                 EQBand(frequency: 3000, gainDB: 2.0, q: 1.0, kind: .peaking),
@@ -111,21 +152,45 @@ enum AudioEffectPresets {
             return p
         case .bass:
             var p = EffectParams(bands: route == .speaker ? [
-                EQBand(frequency: 80, gainDB: 3.5, q: 0.8, kind: .lowShelf),
-                EQBand(frequency: 150, gainDB: 3.0, q: 0.9, kind: .peaking),
+                // 外放低音：200/400Hz 可闻提升 + 虚拟低音谐波造出低频感，
+                // 不直接推 150Hz 以下（扬声器物理放不出来，只会吃限幅余量）。
+                EQBand(frequency: 200, gainDB: 3.5, q: 0.9, kind: .peaking),
+                EQBand(frequency: 400, gainDB: 2.0, q: 0.9, kind: .peaking),
+                EQBand(frequency: 3000, gainDB: 1.0, q: 1.0, kind: .peaking),
             ] : [
                 EQBand(frequency: 70, gainDB: 6.0, q: 0.8, kind: .lowShelf),
                 EQBand(frequency: 150, gainDB: 2.5, q: 0.9, kind: .peaking),
-            ], thresholdDB: -18, ratio: 2.5, attackMs: 12, releaseMs: 200, makeupDB: 3)
-            p.virtualBass = route == .speaker ? 0.6 : 0
+            ], thresholdDB: -18, ratio: 2.5, attackMs: 12, releaseMs: 200, makeupDB: route == .speaker ? 3.5 : 3)
+            p.virtualBass = route == .speaker ? 0.7 : 0
             return p
         case .vocal:
+            if route == .speaker {
+                // 人声外放版：切 300Hz 附近的浑浊、把 1–5kHz 推到一耳朵可闻。
+                return EffectParams(bands: [
+                    EQBand(frequency: 300, gainDB: -2.0, q: 1.1, kind: .peaking),
+                    EQBand(frequency: 1000, gainDB: 3.0, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 3000, gainDB: 5.0, q: 1.1, kind: .peaking),
+                    EQBand(frequency: 5000, gainDB: 2.0, q: 1.0, kind: .peaking),
+                    EQBand(frequency: 8000, gainDB: 1.0, q: 0.7, kind: .highShelf),
+                ], thresholdDB: -20, ratio: 2, attackMs: 12, releaseMs: 200, makeupDB: 2.5)
+            }
             return EffectParams(bands: [
                 EQBand(frequency: 250, gainDB: -2.0, q: 1.1, kind: .peaking),
                 EQBand(frequency: 1000, gainDB: 1.5, q: 1.0, kind: .peaking),
                 EQBand(frequency: 3000, gainDB: 3.0, q: 1.1, kind: .peaking),
                 EQBand(frequency: 8000, gainDB: 1.0, q: 0.7, kind: .highShelf),
             ], thresholdDB: -20, ratio: 2, attackMs: 12, releaseMs: 200, makeupDB: 2)
+        case .debugPhone:
+            // 极端 EQ（调试用）：1kHz 以下四段 -12dB 深切 + 3kHz 附近提升，
+            // 听感是明显的「电话音」。单段上限 ±12dB，靠多段叠加造深度。
+            return EffectParams(bands: [
+                EQBand(frequency: 180, gainDB: -12, q: 0.9, kind: .peaking),
+                EQBand(frequency: 350, gainDB: -12, q: 0.9, kind: .peaking),
+                EQBand(frequency: 600, gainDB: -12, q: 0.9, kind: .peaking),
+                EQBand(frequency: 850, gainDB: -12, q: 0.9, kind: .peaking),
+                EQBand(frequency: 3000, gainDB: 6, q: 1.0, kind: .peaking),
+                EQBand(frequency: 4000, gainDB: 4, q: 1.0, kind: .peaking),
+            ], thresholdDB: 0, ratio: 1, attackMs: 10, releaseMs: 200, makeupDB: 0)
         case .custom:
             let gains = (0..<10).map { i -> Double in
                 let raw = i < customGainsDB.count ? customGainsDB[i] : 0
@@ -145,6 +210,7 @@ enum AudioPreferences {
     private static let qualityKey = "audio.qualityTier"
     private static let presetKey = "audio.effectPreset"
     private static let customGainsKey = "audio.customEQGains"
+    private static let debugEffectKey = "audio.debugEffectEnabled"
 
     static var qualityTier: PlaybackQuality {
         get {
@@ -160,6 +226,12 @@ enum AudioPreferences {
             return AudioEffectPreset(rawValue: raw) ?? .studio
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: presetKey) }
+    }
+
+    /// 调试开关：打开后设置页才出现「电话音（调试）」极端 EQ 预设。默认关。
+    static var debugEffectEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: debugEffectKey) }
+        set { UserDefaults.standard.set(newValue, forKey: debugEffectKey) }
     }
 
     static var customGainsDB: [Double] {

@@ -30,18 +30,19 @@ private enum ApuTheme {
 struct MusicShell: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
-    @State private var selectedTab = 0
+    // build21: 首页移出标签栏（代码保留、不再出现也不再请求 recommendations/home，
+    // 顺带省 D1 额度）；默认停在 FM 标签。标签顺序：FM、搜索、我的收藏。
+    @State private var selectedTab = 1
     @State private var playerPresented = false
     private let tabs: [(String, String, Int)] = [
-        ("house", "首页", 0), ("disc", "FM", 1), ("magnifyingglass", "搜索", 2), ("square.stack", "我的收藏", 3)
+        ("radio", "FM", 1), ("magnifyingglass", "搜索", 2), ("square.stack", "我的收藏", 3)
     ]
     var body: some View {
         VStack(spacing: 0) {
             Group {
                 switch selectedTab {
-                case 0: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { selectedTab = 2 })
                 case 1: FmScreen()
-                case 2: SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { selectedTab = 0 })
+                case 2: SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { selectedTab = 1 })
                 default: LibraryScreen(openPlayer: { playerPresented = true })
                 }
             }
@@ -121,6 +122,9 @@ struct MusicShell: View {
         .background(DownloadAlerts())
         .task {
             if ProcessInfo.processInfo.arguments.contains("-ui-testing") { player.volume = 0 }
+            // build21: 冷启动自动开播 FM（只跑这一次；已有当前曲不打断，
+            // 从后台回来不重新触发——.task 不随前后台切换重跑）。
+            await player.startFmFromColdStart()
         }
     }
 
@@ -907,6 +911,7 @@ struct AudioBadgeRow: View {
 struct AudioSettingsScreen: View {
     @EnvironmentObject private var player: Player
     @State private var customGains: [Double] = AudioPreferences.customGainsDB
+    @State private var debugEffectEnabled: Bool = AudioPreferences.debugEffectEnabled
     private let bandLabels = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
 
     var body: some View {
@@ -924,7 +929,7 @@ struct AudioSettingsScreen: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("音效") {
-                ForEach(AudioEffectPreset.allCases) { preset in
+                ForEach(AudioEffectPreset.settingsVisible(debugEnabled: debugEffectEnabled)) { preset in
                     Button {
                         player.setEffectPreset(preset)
                     } label: {
@@ -940,6 +945,21 @@ struct AudioSettingsScreen: View {
                 }
                 Text(Player.currentAudioRoute() == .headphone ? "当前：耳机版参数" : "当前：外放版参数（耳机插入后自动切换）")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("调试音效（电话音）", isOn: Binding(
+                    get: { debugEffectEnabled },
+                    set: { on in
+                        debugEffectEnabled = on
+                        AudioPreferences.debugEffectEnabled = on
+                        if !on, player.effectPreset == .debugPhone {
+                            player.setEffectPreset(.studio)
+                        }
+                    }))
+                    .tint(Color(red: 0.72, green: 0.92, blue: 0.56))
+                    .accessibilityIdentifier("调试音效开关")
+                if debugEffectEnabled {
+                    Text("极端 EQ：1kHz 以下深切，听感像电话音。打开后上方列表会出现「电话音（调试）」，切过去若没变化说明音效链未生效。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if player.effectPreset == .custom {
                 Section("自定义均衡器") {

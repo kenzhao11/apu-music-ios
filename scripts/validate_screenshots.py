@@ -9,8 +9,9 @@ result_bundle = Path(sys.argv[2])
 if not result_bundle.is_dir():
     raise SystemExit(f"XCTest 结果包不存在: {result_bundle}")
 pngs = list(directory.rglob("*.png"))
+# build21: 首页标签已移除（冷启动默认 FM），必填截图随之换成 FM播放中。
 required_screens = [
-    "首页", "搜索", "全屏播放", "迷你播放条", "我的收藏", "歌单详情",
+    "FM播放中", "搜索", "全屏播放", "迷你播放条", "我的收藏", "歌单详情",
 ]
 manifest_path = directory / "manifest.json"
 if not manifest_path.is_file():
