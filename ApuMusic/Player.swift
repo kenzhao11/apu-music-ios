@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaPlayer
+import Network
 import OSLog
 import SwiftUI
 import UIKit
@@ -134,6 +135,11 @@ final class Player: ObservableObject {
     @Published private(set) var fmPoolCount = 0
     @Published private(set) var effectPreset: AudioEffectPreset = AudioPreferences.effectPreset
     @Published private(set) var qualityTier: PlaybackQuality = AudioPreferences.qualityTier
+    /// build22: 移动网络音质偏好（默认 cap320：流量下封顶 320k）。
+    @Published private(set) var cellularQualityPreference: CellularQualityPreference = AudioPreferences.cellularQuality
+    /// build22: 当前是否为贵连接（流量/热点）。NWPathMonitor 更新，解析时评估。
+    private var expensiveNetwork = false
+    private let pathMonitor = NWPathMonitor()
     @Published private(set) var currentQualityLabel: String = "无损"
     private var routeChangeObserver: NSObjectProtocol?
     /// 异步加载到的 item 时长（绝不在主线程同步读 item.duration——远程
@@ -163,6 +169,7 @@ final class Player: ObservableObject {
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.applyAudioEffectToCurrentItem() }
         }
+        startPathMonitor()
         MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in Task { await self?.play() }; return .success }
         MPRemoteCommandCenter.shared().pauseCommand.addTarget { [weak self] _ in Task { await self?.pause() }; return .success }
         MPRemoteCommandCenter.shared().nextTrackCommand.addTarget { [weak self] _ in Task { await self?.next() }; return .success }
@@ -201,6 +208,60 @@ final class Player: ObservableObject {
     func setQualityTier(_ tier: PlaybackQuality) {
         qualityTier = tier
         AudioPreferences.qualityTier = tier
+    }
+
+    func setCellularQualityPreference(_ pref: CellularQualityPreference) {
+        cellularQualityPreference = pref
+        AudioPreferences.cellularQuality = pref
+        Self.logger.info("\(CellularQualityPolicy.logLine(requested: self.qualityTier, expensive: self.expensiveNetwork, pref: pref), privacy: .public)")
+        if expensiveNetwork { discardCellularPrefetches() }
+    }
+
+    /// build22: 当前网络+偏好下的实际请求档位（每次解析时调用，不锁存）。
+    func effectiveQuality(_ requested: PlaybackQuality) -> PlaybackQuality {
+        CellularQualityPolicy.effectiveQuality(requested: requested, expensive: expensiveNetwork, pref: cellularQualityPreference)
+    }
+
+    private func startPathMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let expensive = CellularQualityPolicy.isExpensive(
+                isExpensive: path.isExpensive, usesCellular: path.usesInterfaceType(.cellular))
+            Task { @MainActor in self?.updateExpensiveNetwork(expensive) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "apu.pathmonitor"))
+    }
+
+    private func updateExpensiveNetwork(_ expensive: Bool) {
+        guard expensive != expensiveNetwork else { return }
+        expensiveNetwork = expensive
+        Self.logger.info("\(CellularQualityPolicy.logLine(requested: self.qualityTier, expensive: expensive, pref: self.cellularQualityPreference), privacy: .public)")
+        // 切回 Wi-Fi 不动任何预取：下一首解析时自然恢复用户档位。
+        guard expensive else { return }
+        discardCellularPrefetches()
+    }
+
+    private func shouldDiscardPrefetchedPlayback(_ prepared: PreparedPlayback) -> Bool {
+        let tier = prepared.task.quality.flatMap(PlaybackQuality.init(rawValue:)) ?? .high
+        return CellularQualityPolicy.shouldDiscardPrefetched(
+            quality: tier, bitrate: prepared.task.bitrate,
+            expensive: expensiveNetwork, pref: cellularQualityPreference)
+    }
+
+    /// build22: 切到流量时丢弃高于 320k 的预取（含已 prime 的 item），并立即
+     /// 按封顶档位重新预取下一首；正在播的歌不受影响。
+    private func discardCellularPrefetches() {
+        for key in Array(fmPrefetched.keys) where shouldDiscardPrefetchedPlayback(fmPrefetched[key]!.playback) {
+            fmPrefetched.removeValue(forKey: key)
+            primedItems.removeValue(forKey: key)
+        }
+        if let cached = prefetched, shouldDiscardPrefetchedPlayback(cached.playback) {
+            prefetched = nil
+            primedItems.removeValue(forKey: cached.key)
+            prefetchTask?.cancel()
+            prefetchTrackID = nil
+        }
+        prefetchNextTrack()
+        prefetchFmTracks()
     }
 
     func setEffectPreset(_ preset: AudioEffectPreset) {
@@ -424,7 +485,7 @@ final class Player: ObservableObject {
             let track = playbackQueue.tracks[candidateIndex]
             guard track.canPlay, !isUnavailable(track) else { continue }
             let key = Self.cacheKey(track: track)
-            if let cached = fmPrefetched[key], cached.time.duration(to: .now) < .seconds(120) { continue }
+            if let cached = fmPrefetched[key], cached.time.duration(to: .now) < .seconds(120), !shouldDiscardPrefetchedPlayback(cached.playback) { continue }
             if let cached = prefetched, cached.key == key { continue }
             guard !fmPrefetchInFlight.contains(key) else { continue }
             fmPrefetchInFlight.insert(key)
@@ -502,6 +563,16 @@ final class Player: ObservableObject {
                 self.playbackMessage = "正在换音源…"
             }
             defer { switchHint.cancel() }
+            // build22: 高于 320k 的预取在流量封顶下不复用，直接重新解析。
+            if let cached = self.fmPrefetched[key], self.shouldDiscardPrefetchedPlayback(cached.playback) {
+                self.fmPrefetched.removeValue(forKey: key)
+                self.primedItems.removeValue(forKey: key)
+            }
+            if let cached = prefetched, self.shouldDiscardPrefetchedPlayback(cached.playback) {
+                prefetched = nil
+                self.primedItems.removeValue(forKey: cached.key)
+            }
+            Self.logger.info("\(CellularQualityPolicy.logLine(requested: self.fmActive ? PlaybackQuality.high : self.qualityTier, expensive: self.expensiveNetwork, pref: self.cellularQualityPreference), privacy: .public)")
             do {
                 let prepared: PreparedPlayback
                 if self.fmActive, forceEphemeral {
@@ -531,7 +602,7 @@ final class Player: ObservableObject {
                         prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track)
                     }
                 } else {
-                    prepared = try await Self.prepareWithBoundedRetries(track, ephemeralSelection: forceEphemeral)
+                    prepared = try await Self.prepareWithBoundedRetries(track, ephemeralSelection: forceEphemeral, preferredTier: self.effectiveQuality(self.qualityTier))
                 }
                 guard !Task.isCancelled, self.selection == selected else { return }
                 self.activePlaybackTaskID = prepared.task.id
@@ -546,8 +617,8 @@ final class Player: ObservableObject {
         }
     }
 
-    private static func prepareWithBoundedRetries(_ track: Track, ephemeralSelection: Bool = false) async throws -> PreparedPlayback {
-        let preferred = AudioPreferences.qualityTier
+    private static func prepareWithBoundedRetries(_ track: Track, ephemeralSelection: Bool = false, preferredTier: PlaybackQuality) async throws -> PreparedPlayback {
+        let preferred = preferredTier
         // 无损优先：3 秒内起播不了（或直接失败）就降到高品，不拖慢起播。
         if preferred == .lossless || preferred == .hires {
             do {
@@ -577,7 +648,7 @@ final class Player: ObservableObject {
     private func install(_ prepared: PreparedPlayback) {
         // One URL only: the audio_url the backend returned for this task.
         // No probing request, no conversion, no alternate representation.
-        let requestedTier = prepared.task.quality.flatMap(PlaybackQuality.init(rawValue:)) ?? qualityTier
+        let requestedTier = prepared.task.quality.flatMap(PlaybackQuality.init(rawValue:)) ?? effectiveQuality(qualityTier)
         currentQualityLabel = PlaybackQualityBadge.label(
             format: prepared.task.format, bitrate: prepared.task.bitrate, tier: requestedTier)
         // build21: 预取时已提前建好并加载的 item 直接换上，切歌只换 item；
@@ -963,13 +1034,13 @@ final class Player: ObservableObject {
               next.id != current?.id, !isUnavailable(next) else { return }
         guard prefetchTrackID != next.id else { return }
         let key = Self.cacheKey(track: next)
-        if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < .seconds(120) { return }
+        if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < .seconds(120), !shouldDiscardPrefetchedPlayback(cached.playback) { return }
         prefetchTask?.cancel()
         prefetchTrackID = next.id
         prefetchTask = Task { [weak self] in
             guard let self else { return }
             guard let prepared = try? await PlaybackResolver.prepare(
-                    track: next, quality: qualityTier,
+                    track: next, quality: effectiveQuality(qualityTier),
                     ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: next)),
                   !Task.isCancelled else { return }
             self.prefetched = (key, prepared, .now)
