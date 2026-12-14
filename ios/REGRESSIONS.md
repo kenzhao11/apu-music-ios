@@ -3,7 +3,7 @@
 ## build22：流量下自动降 320k（Ken 要求双端同步；分支 `fix/build22-cellular-cap`，基底 main 已含 build21 的 launch-to-first-audio 口径修正 7b69a2f，随 build22 一起出包）
 - 规则：NWPathMonitor 判定流量——`path.isExpensive` 或 `path.usesInterfaceType(.cellular)` 即算（含手机热点）；流量且偏好=320k（默认）时请求档位封顶 .high(320k)，standard 保持原样不升档；Wi-Fi 按用户音质设置（默认无损）不变；「移动网络音质」选跟随 Wi-Fi 时流量下也不封顶。封顶只在每次解析时评估（`CellularQualityPolicy.effectiveQuality`），中途切网不打断正在播的歌，下一首生效，切回 Wi-Fi 下一首恢复；切到流量时 `discardCellularPrefetches` 丢弃高于 320k 的 FM/普通预取（含已 prime 的 AVPlayerItem）并按封顶档位重新预取；复用缓存前同样按策略丢弃。FM 本就固定 .high 解析，封顶对 FM 为恒等（预取丢弃仍按 bitrate>320k 兜底）。已下载本地文件走 `DownloadStore.localURL` 不受影响。设置页「音质」区新增「移动网络音质」Picker（320k（默认）/跟随 Wi-Fi，`AudioPreferences.cellularQuality` 持久化，默认 cap320）。播放页码率角标按既有实际格式/码率显示，解析档位被封顶后角标即 320k；`install` 的档位回退改用封顶后档位。每次解析与网络切换打 `quality network=cellular|wifi cap=320k|none requested=<用户档> actual=<实际档>`。
 - 测试（先行 `ae10803`，CI run 49233611499 红：CellularQualityPolicy 未定义编译失败）：新增 `CellularQualityTests` 9 条（流量判定、封顶 lossless/hires→high、≤320k 保持、Wi-Fi 不封顶、跟随 Wi-Fi 开关、切回恢复、预取丢弃矩阵、日志口径、偏好默认）。实现 `ccd0e54`；build 号 21→22（project.yml 三处）。
-- 状态：CI 绿测与打包待结果回填；切网络真机测试按任务单留 Ken；未合 main、未上生产。
+- 状态：**CI 全绿（run 49238840235，107 条 0 失败 0 跳过：100 单元含新增 9 条 + 7 UI），build22 包已打并放桌面 `ApuMusic-0.1.0-build22-unsigned.ipa`**（3,162,264 字节，SHA-256 `32a39944ef0e83daced883c415d59c07de9d59184a6e64ac71b16ecd22e0c36a`，与 workflow .sha256 一致；包内 fr.kdns.kenmusic.apu / 0.1.0/build22，未签名。CI artifact 文件名 build1 为 workflow 既有命名口径，包内 CFBundleVersion 实为 22）。迭代：49233611499 红测（策略类型未定义）→ 49236070243 编译红（测试 XCTAssertFalse 参数顺序写反，已修 35f4069，断言语义不变）→ 49238840235 全绿。切网络真机测试按任务单留 Ken；未合 main、未上生产；待审核开发复审。
 
 
 ## build21 真机返修（Hark/Pinky build20 真机 22:50–22:51：音效从未生效、FM 切歌卡顿；分支 `fix/build21-tap-ui`，未合 main，服务端本轮无改动）
