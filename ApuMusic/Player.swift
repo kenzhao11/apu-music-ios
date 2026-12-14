@@ -146,6 +146,8 @@ final class Player: ObservableObject {
     /// 资产的同步时长加载会堵住主线程，真机上就是「就绪后十几秒卡顿」）。
     private var loadedItemDuration: Double = 0
     private var fmPool: [Track] = []
+    /// FM 洗牌轮次计数（每次 beginFmRound +1），仅供 fm shuffle 日志。
+    private var fmRound = 0
     private var fmDisabledIDs = Set<String>()
     private var fmPrefetched: [String: (playback: PreparedPlayback, time: ContinuousClock.Instant)] = [:]
     private var fmPrefetchInFlight = Set<String>()
@@ -447,10 +449,14 @@ final class Player: ObservableObject {
     }
 
     private func beginFmRound(avoidingFirstID: String?) {
+        let recentIDs = FmRecentStore.load()
         let roundTracks = FmQueue.shuffledPool(
             fmPool,
             excluding: fmDisabledIDs.union(unavailableTrackIDs),
-            avoidingFirstID: avoidingFirstID)
+            avoidingFirstID: avoidingFirstID,
+            recentIDs: recentIDs)
+        fmRound += 1
+        Self.logger.info("fm shuffle round=\(self.fmRound, privacy: .public) pool=\(roundTracks.count, privacy: .public) recent=\(recentIDs.count, privacy: .public) moved_to_tail=\(FmQueue.movedRecentToTail, privacy: .public)")
         guard let first = roundTracks.first else {
             playbackMessage = "FM 池子是空的"
             playbackFailed = true
@@ -561,6 +567,8 @@ final class Player: ObservableObject {
         activePlaybackTaskID = ""
         clearEngine()
         current = track
+        // FM 最近播放记忆：一首歌开始播就记（去重后放最前），不等播完。
+        if fmActive { FmRecentStore.record(track.id) }
         playbackMessage = "正在准备音频…"
         playbackFailed = false
         wantsPlayback = true
