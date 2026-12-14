@@ -377,14 +377,47 @@ enum FmPoolCache {
 }
 
 /// FM 洗牌队列：一次遍历不重复（Fisher–Yates），耗尽重洗牌时首曲不与上一曲相同。
+/// 最近播放过的至多 100 首（recentIDs，spotify_id）：池子 ≥200 首时洗完把它们
+/// 挪到队尾（之间保持洗牌顺序），重开/新一轮不马上重播刚听过的；池子不足 200 首不挪。
 enum FmQueue {
-    static func shuffledPool(_ pool: [Track], excluding excludedIDs: Set<String> = [], avoidingFirstID: String? = nil) -> [Track] {
+    static func shuffledPool(_ pool: [Track], excluding excludedIDs: Set<String> = [], avoidingFirstID: String? = nil, recentIDs: [String] = []) -> [Track] {
         var shuffled = pool.filter { $0.canPlay && !excludedIDs.contains($0.id) }.shuffled()
         if shuffled.count > 1, let avoidingFirstID, shuffled[0].id == avoidingFirstID,
            let swapIndex = shuffled.firstIndex(where: { $0.id != avoidingFirstID }) {
             shuffled.swapAt(0, swapIndex)
         }
+        movedRecentToTail = 0
+        if shuffled.count >= 200, !recentIDs.isEmpty {
+            let recent = Set(recentIDs)
+            let tail = shuffled.filter { recent.contains($0.id) }
+            if !tail.isEmpty {
+                shuffled = shuffled.filter { !recent.contains($0.id) } + tail
+                movedRecentToTail = tail.count
+            }
+        }
         return shuffled
+    }
+
+    /// 上一次 shuffledPool 挪到队尾的最近播放曲数（供 Player 打日志）。
+    private(set) static var movedRecentToTail = 0
+}
+
+/// 最近播过的 FM 歌曲 ID（spotify_id，最多 100 首，最近在前，先进先出淘汰）。
+/// 一首歌开始播就记（不等播完），只存 ID 不存播放地址。
+enum FmRecentStore {
+    static let storageKey = "fmRecentIDs.v1"
+    static let maxCount = 100
+
+    static func load(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: storageKey) ?? []
+    }
+
+    static func record(_ id: String, defaults: UserDefaults = .standard) {
+        guard !id.isEmpty else { return }
+        var ids = load(defaults: defaults).filter { $0 != id }
+        ids.insert(id, at: 0)
+        if ids.count > maxCount { ids.removeLast(ids.count - maxCount) }
+        defaults.set(ids, forKey: storageKey)
     }
 }
 
