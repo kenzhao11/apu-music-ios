@@ -167,4 +167,49 @@ final class ApuFmTests: XCTestCase {
         XCTAssertEqual(response.task.id, "slow1")
         XCTAssertEqual(DelayedPlaybackStub.observedTimeoutInterval, 8, accuracy: 0.001)
     }
+
+    private func makeFmPool(_ n: Int) -> [Track] {
+        (0..<n).map {
+            Track(id: "fm\($0)", platform: "tencent", song: "S\($0)", singer: "A",
+                  sourceId: "src\($0)", selectedId: "tmp--tencent--src\($0)")
+        }
+    }
+
+    func testFmRecent100MovedToTailNotInFront786() {
+        let pool = makeFmPool(886)
+        let recent = (0..<100).map { "fm\($0)" }
+        let shuffled = FmQueue.shuffledPool(pool, recentIDs: recent)
+        XCTAssertEqual(shuffled.count, 886)
+        XCTAssertEqual(Set(shuffled.map(\.id)), Set(pool.map(\.id)), "round has no repeats")
+        XCTAssertTrue(shuffled.prefix(786).allSatisfy { !recent.contains($0.id) },
+                      "recent 100 must not appear in the front 786")
+        XCTAssertEqual(Set(shuffled.suffix(100).map(\.id)), Set(recent))
+    }
+
+    func testFmRecentBelow200PoolNotMoved() {
+        // 池子 <200 不挪：若误挪，最近的 25 首永远不会出现在首位；不真挪时
+        // 200 次抽样里必然出现（概率上约 (1/2)^200 量级）。
+        let pool = makeFmPool(50)
+        let recent = Set((0..<25).map { "fm\($0)" })
+        var sawRecentFirst = false
+        for _ in 0..<200 {
+            let shuffled = FmQueue.shuffledPool(pool, recentIDs: Array(recent))
+            XCTAssertEqual(Set(shuffled.map(\.id)), Set(pool.map(\.id)))
+            if let first = shuffled.first, recent.contains(first.id) { sawRecentFirst = true; break }
+        }
+        XCTAssertTrue(sawRecentFirst)
+    }
+
+    func testFmRecentStoreFrontDedupedCapped100() {
+        let defaults = UserDefaults(suiteName: "fmrecent-\(UUID().uuidString)")!
+        FmRecentStore.record("a", defaults: defaults)
+        FmRecentStore.record("b", defaults: defaults)
+        FmRecentStore.record("a", defaults: defaults)
+        XCTAssertEqual(FmRecentStore.load(defaults: defaults), ["a", "b"])
+        for i in 0..<150 { FmRecentStore.record("id\(i)", defaults: defaults) }
+        let loaded = FmRecentStore.load(defaults: defaults)
+        XCTAssertEqual(loaded.count, 100)
+        XCTAssertEqual(loaded.first, "id149")
+        XCTAssertEqual(loaded.last, "id50")
+    }
 }
