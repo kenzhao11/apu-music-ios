@@ -1,5 +1,10 @@
 # iOS 已修复问题
 
+## build22 合并包（FM 最近100首 + 流量320k封顶同包；分支 `fix/build22-combined`，基底 main `e35e20a`，Ken 于 2026-12-14 要求把两个 build22 包合成一个）
+- 内容：main 已含流量封顶（`fix/build22-cellular-cap`，审核通过、CI run 49261494039 全绿 110 条）；本分支仅合并 `fix/build22-fm-recent`（`9aa6e65`：FM 最近播放 100 首 ID 池子 ≥200 时洗牌挪队尾、播放开始即记录、日志 `fm shuffle round/pool/recent/moved_to_tail`，其分支 CI run 49260361823 全绿 113 条）入 main，无额外逻辑改动、不合 main，本单只为出一份同含两项功能的 build22 IPA 供真机同测。合并提交 `74e038b`（ort 策略干净合并，`Models.swift`/`Player.swift`/`ApuFmTests.swift`/`REGRESSIONS.md`，无冲突手改）。
+- 测试：沿用两分支既有测试不删不改——FM 新增 3 条（洗牌挪队尾/池<200 不动/recent 存储前插去重封顶 100）+ 流量封顶 12 条（CellularQualityTests 9 + 返修 2 + 日志口径 1）；合并后静态计数 106 单元 + 7 UI = 113 条。原红测证据：FM 红 run 49258692117 → 绿 49260361823；流量红 49233611499/49248649074 → 绿 49256230934。
+- 状态：合并分支 CI 待跑（本条回填 run 号与条数）；包名拟 `ApuMusic-0.1.0-build22-combined-unsigned.ipa`，桌面另存、不覆盖既有 `-main-e35e20a` 流量包与 FM 同名包。切网/FM 真机仍待 Ken/Hark；未合 main、未上生产。待审核开发复审合并本身（无新逻辑，重点核合并无丢功能、无冲突误改）。
+
 ## build22：FM 最近 100 首记忆（分支 `fix/build22-fm-recent`，基于 `fix/build22-cellular-cap` 2500e74，并入 build22）
 - 规则（Ken 三端统一，洗牌算法不动）：每首歌开始播就把 spotify_id 记进 `FmRecentStore`（UserDefaults `fmRecentIDs.v1`，去重放最前、上限 100 只存 ID）；`FmQueue.shuffledPool` 新增 `recentIDs` 参数，洗完牌（及轮末重洗避开首曲交换后）把它们稳定挪到队尾，eligible 池子 ≥200 才挪、<200 原样；`beginFmRound` 打日志 `fm shuffle round=… pool=… recent=… moved_to_tail=…`。记录点在 `prepareCurrent` FM 模式下选曲时（不等播完）。服务端零改动、零新增 D1 读行。
 - 测试（红测 c3f2562，CI run 49258692117 红：recentIDs/FmRecentStore 未定义编译失败）：`ApuFmTests` 新增 3 条（886 池 recent100 不出现在前 786 位且轮内无重复、<200 不挪、store 去重/上限 100）。修复 ae4aea7；**CI 全绿 run 49260361823（106 单元 + 7 UI 共 113 条，0 失败）**，含打包步骤（workflow artifact）。未合 main、未上生产；待审核开发复审后并入 build22 分支。
