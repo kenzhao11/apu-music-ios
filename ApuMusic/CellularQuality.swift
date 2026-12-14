@@ -61,4 +61,9 @@ enum CellularQualityPolicy {
         let actual = effectiveQuality(requested: requested, expensive: expensive, pref: pref)
         return "quality network=\(network) cap=\(cap) requested=\(requested.rawValue) actual=\(actual.rawValue)"
     }
+
+    /// 用户音质偏好变更时打的 quality 日志：requested 为变更后的新档位。
+    static func logLineForQualityTierChange(newTier: PlaybackQuality, expensive: Bool, pref: CellularQualityPreference) -> String {
+        logLine(requested: newTier, expensive: expensive, pref: pref)
+    }
 }

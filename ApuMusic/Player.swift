@@ -208,6 +208,7 @@ final class Player: ObservableObject {
     func setQualityTier(_ tier: PlaybackQuality) {
         qualityTier = tier
         AudioPreferences.qualityTier = tier
+        Self.logger.info("\(CellularQualityPolicy.logLineForQualityTierChange(newTier: tier, expensive: self.expensiveNetwork, pref: self.cellularQualityPreference), privacy: .public)")
     }
 
     func setCellularQualityPreference(_ pref: CellularQualityPreference) {
