@@ -627,12 +627,10 @@ final class Player: ObservableObject {
                 if playing {
                     self.cancelFmSoundWatchdog()
                     self.fmDowngradeState.clear()
-                    if !self.startedPlaying, let coldStartAt = self.coldStartAt {
-                        // build21: 冷启动到首次出声耗时（目标 ≤3 秒，真机日志验收看这条）。
-                        self.coldStartAt = nil
-                        let elapsed = coldStartAt.duration(to: .now)
-                        Self.logger.info("launch-to-first-audio elapsed=\(String(describing: elapsed), privacy: .public)")
-                    }
+                    // build21 日志口径修正（真机验收 09:07）：launch-to-first-audio
+                    // 不再在这里打——timeControlStatus=.playing 时 item 可能尚未
+                    // 就绪（真机写 3.79s、实际约 9s 出声）。改为 observeTime 里
+                    // 首次播放进度 >0 时再打（见下方 loggedStart 处），只动日志。
                     if !self.startedPlaying {
                         self.consecutiveFailures = 0
                         self.attemptedFailureIDs.removeAll()
@@ -828,6 +826,12 @@ final class Player: ObservableObject {
                     self.loggedStart = true
                     let elapsed = self.selectedAt.duration(to: .now)
                     Self.logger.info("Selection to first playback progress: \(String(describing: elapsed), privacy: .public)")
+                    if let coldStartAt = self.coldStartAt {
+                        // 首次播放进度 >0 = 真正出声后才打冷启动耗时（口径修正）。
+                        self.coldStartAt = nil
+                        let coldElapsed = coldStartAt.duration(to: .now)
+                        Self.logger.info("launch-to-first-audio elapsed=\(String(describing: coldElapsed), privacy: .public)")
+                    }
                 }
                 self.progress.update(position: position, duration: duration.isFinite ? max(duration, 0) : 0)
                 self.lyrics.follow(position: position)
