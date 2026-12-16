@@ -1,5 +1,12 @@
 # iOS 已修复问题
 
+## CI 提速：`ios-unsigned.yml` 按事件分流（2026-12-16，分支 `fix/ios-workflow-speed`）
+- 规则：push 到 main 只跑 `-only-testing:ApuMusicTests`，不再编 Release、不打 IPA、不跑 UI 冒烟/截图导出与校验；`workflow_dispatch` 照旧跑 `ApuMusicTests` + `ApuMusicUITests`、导出并校验 6 个必填页面截图、Release 打包并从构建产物 Info.plist 读版本号/build 生成 IPA 名。`ios-package-only.yml` 仅同步 XcodeGen 安装方式（固定 2.49.1 release zip + actions/cache），其余不变。
+- 其他：两 workflow 移除 `brew install xcodegen`；`ios-unsigned.yml` 加 `concurrency: ${{ github.workflow }}-${{ github.ref_name }}`、`cancel-in-progress: true`，checkout `fetch-depth: 1`。项目无 SPM 依赖（无 Package.resolved），未加 SourcePackages 缓存。未删测试、未改断言。
+- 验证：`workflow_dispatch` run 49785939793 全绿（106 单元 + 7 UI = 113 测试 0 失败，截图 10 张/必填 6 页通过，IPA `ApuMusic-0.1.0-build22-unsigned.ipa`）；push 分拆由 main push run 验证。
+- 改前（main push 49288217430）：Run tests 654s、Build Release 98s、Package 1s、Upload IPA 2s、Export screenshots 0s、Install XcodeGen 7s、Checkout 2s；dispatch 49283902344：Run tests 573s、Build Release 88s。
+- 改后 dispatch 49785939793：Cache XcodeGen 1s、Install XcodeGen 2s、Checkout 3s、Run tests 1082s（宿主 runner 当日偏慢）、Summarize 11s、Export screenshots 4s、Build Release 154s、Package 2s、Upload IPA 3s。
+
 ## build22 合并包（FM 最近100首 + 流量320k封顶同包；分支 `fix/build22-combined`，基底 main `e35e20a`，Ken 于 2026-12-14 要求把两个 build22 包合成一个）
 - 内容：main 已含流量封顶（`fix/build22-cellular-cap`，审核通过、CI run 49261494039 全绿 110 条）；本分支仅合并 `fix/build22-fm-recent`（`9aa6e65`：FM 最近播放 100 首 ID 池子 ≥200 时洗牌挪队尾、播放开始即记录、日志 `fm shuffle round/pool/recent/moved_to_tail`，其分支 CI run 49260361823 全绿 113 条）入 main，无额外逻辑改动、不合 main，本单只为出一份同含两项功能的 build22 IPA 供真机同测。合并提交 `74e038b`（ort 策略干净合并，`Models.swift`/`Player.swift`/`ApuFmTests.swift`/`REGRESSIONS.md`，无冲突手改）。
 - 测试：沿用两分支既有测试不删不改——FM 新增 3 条（洗牌挪队尾/池<200 不动/recent 存储前插去重封顶 100）+ 流量封顶 12 条（CellularQualityTests 9 + 返修 2 + 日志口径 1）；合并后静态计数 106 单元 + 7 UI = 113 条。原红测证据：FM 红 run 49258692117 → 绿 49260361823；流量红 49233611499/49248649074 → 绿 49256230934。
