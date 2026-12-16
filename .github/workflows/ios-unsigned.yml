@@ -38,6 +38,10 @@ jobs:
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl status_bar "$DEVICE" override --time '9:41' --batteryState charged --batteryLevel 100
           xcrun simctl spawn "$DEVICE" defaults write -g AVAudioSessionSilenceOutput -bool YES
+          TEST_ONLY="-only-testing:ApuMusicTests"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TEST_ONLY="$TEST_ONLY -only-testing:ApuMusicUITests"
+          fi
           xcodebuild \
             -project ApuMusic.xcodeproj \
             -scheme ApuMusic \
@@ -46,7 +50,7 @@ jobs:
             -derivedDataPath build \
             -resultBundlePath ApuMusicTests.xcresult \
             CODE_SIGNING_ALLOWED=NO \
-            test | tee simulator-tests.log
+            test $TEST_ONLY | tee simulator-tests.log
 
       - name: Summarize XCTest results
         if: always()
@@ -55,6 +59,7 @@ jobs:
           xcrun xcresulttool get test-results summary --path ApuMusicTests.xcresult | tee simulator-tests-summary.log
 
       - name: Export main-page screenshots
+        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           mkdir -p screenshots
