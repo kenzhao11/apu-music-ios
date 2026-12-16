@@ -22,6 +22,13 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Boot iPhone 16 Pro simulator in background
+        run: |
+          set -euo pipefail
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); matches=[d["udid"] for devices in data["devices"].values() for d in devices if d["name"] == "iPhone 16 Pro"]; assert matches, "iPhone 16 Pro simulator is unavailable"; print(matches[0])')
+          echo "SIMULATOR_UDID=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE" 2>/dev/null || true
+
       - name: Cache XcodeGen
         uses: actions/cache@v4
         with:
@@ -44,41 +51,76 @@ jobs:
       - name: Generate project
         run: xcodegen generate
 
-      - name: Run unit tests and simulator UI smoke tests
+      - name: Prepare simulator and UI test API stub
         run: |
           set -euo pipefail
+          DEVICE="$SIMULATOR_UDID"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl status_bar "$DEVICE" override --time '9:41' --batteryState charged --batteryLevel 100
+          xcrun simctl spawn "$DEVICE" defaults write -g AVAudioSessionSilenceOutput -bool YES
           python3 scripts/uitest_api_stub.py --port 18765 > api-stub.log 2>&1 &
           SERVER_PID=$!
-          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          echo "$SERVER_PID" > api-stub.pid
           for attempt in $(seq 1 40); do
             if curl --silent --fail http://127.0.0.1:18765/health >/dev/null; then break; fi
             sleep 0.25
           done
           curl --silent --fail http://127.0.0.1:18765/health
-          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(device["udid"] for devices in data["devices"].values() for device in devices if device["name"].startswith("iPhone")))')
-          xcrun simctl boot "$DEVICE" 2>/dev/null || true
-          xcrun simctl bootstatus "$DEVICE" -b
-          xcrun simctl status_bar "$DEVICE" override --time '9:41' --batteryState charged --batteryLevel 100
-          xcrun simctl spawn "$DEVICE" defaults write -g AVAudioSessionSilenceOutput -bool YES
-          TEST_ONLY="-only-testing:ApuMusicTests"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TEST_ONLY="$TEST_ONLY -only-testing:ApuMusicUITests"
-          fi
+
+      - name: Build all tests once
+        run: |
+          set -euo pipefail
           xcodebuild \
             -project ApuMusic.xcodeproj \
             -scheme ApuMusic \
-            -destination "platform=iOS Simulator,id=$DEVICE" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -parallel-testing-enabled NO \
             -derivedDataPath build \
-            -resultBundlePath ApuMusicTests.xcresult \
             CODE_SIGNING_ALLOWED=NO \
-            test $TEST_ONLY | tee simulator-tests.log
+            build-for-testing | tee unit-tests-build.log
+
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ApuMusic.xcodeproj \
+            -scheme ApuMusic \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO \
+            -derivedDataPath build \
+            -resultBundlePath ApuMusicUnitTests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            test-without-building -only-testing:ApuMusicTests | tee simulator-unit-tests.log
+
+      - name: Run UI smoke tests
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ApuMusic.xcodeproj \
+            -scheme ApuMusic \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO \
+            -derivedDataPath build \
+            -resultBundlePath ApuMusicUITests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            test-without-building -only-testing:ApuMusicUITests | tee simulator-ui-tests.log
+
+      - name: Stop UI test API stub
+        if: always()
+        run: |
+          if [ -f api-stub.pid ]; then kill "$(cat api-stub.pid)" 2>/dev/null || true; fi
 
       - name: Summarize XCTest results
         if: always()
         run: |
           set +e
-          xcrun xcresulttool get test-results summary --path ApuMusicTests.xcresult | tee simulator-tests-summary.log
+          if [ -d ApuMusicUnitTests.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path ApuMusicUnitTests.xcresult | tee simulator-unit-tests-summary.log
+          fi
+          if [ -d ApuMusicUITests.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path ApuMusicUITests.xcresult | tee simulator-ui-tests-summary.log
+          fi
 
       - name: Export main-page screenshots
         if: github.event_name == 'workflow_dispatch'
@@ -86,9 +128,9 @@ jobs:
           set -euo pipefail
           mkdir -p screenshots
           xcrun xcresulttool export attachments \
-            --path ApuMusicTests.xcresult \
+            --path ApuMusicUITests.xcresult \
             --output-path screenshots
-          python3 scripts/validate_screenshots.py screenshots ApuMusicTests.xcresult
+          python3 scripts/validate_screenshots.py screenshots ApuMusicUITests.xcresult
 
       - name: Build Release for device
         if: github.event_name == 'workflow_dispatch'
@@ -139,9 +181,12 @@ jobs:
           name: ApuMusic-simulator-screenshots-and-tests
           path: |
             screenshots/
-            ApuMusicTests.xcresult
-            simulator-tests-summary.log
-            simulator-tests.log
+            ApuMusicUnitTests.xcresult
+            ApuMusicUITests.xcresult
+            simulator-unit-tests-summary.log
+            simulator-ui-tests-summary.log
+            simulator-unit-tests.log
+            simulator-ui-tests.log
             unit-tests-build.log
             api-stub.log
           retention-days: 14
