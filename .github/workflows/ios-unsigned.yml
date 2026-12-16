@@ -16,8 +16,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache XcodeGen
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/xcodegen
+          key: xcodegen-2.49.1
+
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.local/xcodegen/bin/xcodegen" ]; then
+            mkdir -p "$HOME/.local"
+            curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+              https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.local"
+            chmod +x "$HOME/.local/xcodegen/bin/xcodegen"
+          fi
+          echo "$HOME/.local/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/xcodegen/bin/xcodegen" --version
 
       - name: Generate project
         run: xcodegen generate
