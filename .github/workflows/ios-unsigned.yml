@@ -69,6 +69,7 @@ jobs:
           python3 scripts/validate_screenshots.py screenshots ApuMusicTests.xcresult
 
       - name: Build Release for device
+        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           xcodebuild \
@@ -84,6 +85,7 @@ jobs:
             build | tee xcodebuild.log
 
       - name: Package unsigned IPA
+        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           APP="build/Build/Products/Release-iphoneos/ApuMusic.app"
@@ -94,6 +96,7 @@ jobs:
           shasum -a 256 ApuMusic-0.1.0-build1-unsigned.ipa > ApuMusic-0.1.0-build1-unsigned.ipa.sha256
 
       - name: Upload IPA
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: ApuMusic-0.1.0-build1-unsigned
