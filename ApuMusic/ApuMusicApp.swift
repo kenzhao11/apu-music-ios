@@ -1312,7 +1312,8 @@ struct NowPlayingScreen: View {
             PlayingLyrics(lyrics: player.lyrics, height: nil)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 8)
-                .frame(width: geometry.size.width - halfWidth, maxHeight: .infinity)
+                .frame(width: geometry.size.width - halfWidth)
+                .frame(maxHeight: .infinity)
                 .playerExclusionZone()
         }
         .frame(maxHeight: .infinity)
