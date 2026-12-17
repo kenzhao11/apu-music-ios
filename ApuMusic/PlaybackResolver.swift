@@ -108,6 +108,14 @@ enum PlaybackResolver {
         }
     }
 
+    /// 直连 op.wiki 兜底：上游任务自带 timeout/temporary 语义时保留为可重试
+    /// 超时错误，绝不降级成普通 `PlaybackError.unavailable("无法播放当前歌曲")`
+    /// （否则会被 fm/fail 当成坏歌上报）。
+    static func directFallbackFailure(for task: PlaybackTask) -> Error? {
+        guard task.isRetryableFailure else { return nil }
+        return URLError(.timedOut)
+    }
+
     /// 网页 fm.js 的直连兜底：我们 Worker 的解析失败时，直接请求上游
     /// music.op.wiki 建任务并轮询（selected_id 用源站 song id，不带 tmp--）。
     /// 8 秒预算，和 FM 的 Worker 路径一致。
@@ -138,6 +146,10 @@ enum PlaybackResolver {
                let url = task.nativeAudioURL(relativeTo: base) {
                 logger.info("direct op.wiki ready task=\(task.id, privacy: .private) url_host=\(url.host() ?? "-", privacy: .public) url_path=\(url.path(), privacy: .public)")
                 return PreparedPlayback(task: task, audioURL: url)
+            }
+            if let retryable = Self.directFallbackFailure(for: task) {
+                logger.error("direct op.wiki retryable task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) timeout=\(task.timeout ?? false, privacy: .public)")
+                throw retryable
             }
             if task.status == "failed" {
                 logger.error("direct op.wiki task failed task=\(task.id, privacy: .private)")

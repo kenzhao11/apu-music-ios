@@ -144,7 +144,8 @@ enum FmPlaybackPolicy {
         if let playback = error as? PlaybackError {
             if playback.isUnplayable || playback.isIncompletePreview { return true }
             let message = playback.errorDescription ?? ""
-            if message.contains("超时") || message.contains("暂时未响应") { return false }
+            if message.contains("超时") || message.contains("暂时未响应") ||
+               message.contains("网络连接不稳定") { return false }
             return true
         }
         let ns = error as NSError
