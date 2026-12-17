@@ -4,17 +4,21 @@ import UIKit
 struct CodaCoverFlowItem: Identifiable {
     let id: String
     let title: String
+    let subtitle: String
     let artworkURL: URL?
     let fallbackURL: URL?
 
-    init(id: String, title: String, artworkURL: URL?, fallbackURL: URL? = nil) {
+    init(id: String, title: String, subtitle: String = "", artworkURL: URL?, fallbackURL: URL? = nil) {
         self.id = id
         self.title = title
+        self.subtitle = subtitle
         self.artworkURL = artworkURL
         self.fallbackURL = fallbackURL
     }
 }
 
+/// Retained legacy metrics used by the original CodaEffectsTests. The build24
+/// view uses `CodaCoverFlowSpec` below.
 enum CodaCoverFlowMetrics {
     static let centerHeightFraction: CGFloat = 0.55
     static let maxCoversPerSide = 4
@@ -36,8 +40,6 @@ enum CodaCoverFlowMetrics {
         coverSide * reflectionHeightFraction
     }
 
-    /// Side cards face away by 60 degrees. Clamping keeps every card on a
-    /// side at the same 60-degree angle while a drag is in progress.
     static func yRotation(forRelativePosition position: CGFloat) -> Double {
         Double(max(-1, min(1, position))) * sideRotationDegrees
     }
@@ -55,13 +57,10 @@ struct CodaCoverFlowTracker: Equatable {
 
     func nearestIndex(base: Int, translation: CGFloat, spacing: CGFloat) -> Int {
         guard count > 0, spacing > 0 else { return 0 }
-        // Swiping left (negative translation) advances to the next cover.
         let raw = CGFloat(base) - translation / spacing
         return min(max(Int(raw.rounded()), 0), count - 1)
     }
 
-    /// No wrapping. Dragging past the first/last cover uses resistance and
-    /// springs back; a single gesture can only reach the four side covers.
     func resistedTranslation(_ raw: CGFloat, base: Int, spacing: CGFloat) -> CGFloat {
         guard count > 0, spacing > 0 else { return 0 }
         let base = min(max(0, base), count - 1)
@@ -77,7 +76,6 @@ struct CodaCoverFlowTracker: Equatable {
         return raw
     }
 
-    /// Returns the new center index when the nearest index crosses a cover.
     mutating func updateNearestIndex(base: Int, translation: CGFloat, spacing: CGFloat) -> Int? {
         let next = nearestIndex(base: base, translation: translation, spacing: spacing)
         guard next != index else { return nil }
@@ -86,6 +84,92 @@ struct CodaCoverFlowTracker: Equatable {
     }
 
     private var maxCoversPerSide: Int { CodaCoverFlowMetrics.maxCoversPerSide }
+}
+
+enum CodaCoverFlowSpec {
+    static let centerHeightFraction: CGFloat = 0.66
+    static let centerWidthFraction: CGFloat = 0.46
+    static let centerYFraction: CGFloat = 0.46
+    static let sideRotationDegrees: Double = 66
+    static let sideScale: CGFloat = 0.9
+    static let firstSideOffsetRatio: CGFloat = 0.62
+    static let nextSideOffsetIncrement: CGFloat = 0.25
+    static let reflectionHeightFraction: CGFloat = 0.42
+    static let reflectionTopOpacity: Double = 0.34
+    static let reflectionBottomOpacity: Double = 0.0
+    static let transitionRatio: CGFloat = 0.42
+    static let m34Factor: CGFloat = -0.24
+    static let firstSideDarkening: Double = 0.16
+    static let additionalSideDarkening: Double = 0.05
+    static let maxDarkening: Double = 0.60
+    static let maxCoversPerSide = 4
+
+    static func centerSide(landscapeWidth: CGFloat, landscapeHeight: CGFloat) -> CGFloat {
+        max(1, min(landscapeHeight * centerHeightFraction, landscapeWidth * centerWidthFraction))
+    }
+
+    static func reflectionHeight(coverSide: CGFloat) -> CGFloat {
+        coverSide * reflectionHeightFraction
+    }
+
+    static func transitionDistance(coverSide: CGFloat) -> CGFloat {
+        max(1, coverSide * transitionRatio)
+    }
+
+    static func offset(distance: CGFloat, coverSide: CGFloat) -> CGFloat {
+        let magnitude = abs(distance)
+        guard magnitude > 0 else { return 0 }
+        let ratio: CGFloat
+        if magnitude <= 1 {
+            ratio = firstSideOffsetRatio * magnitude
+        } else {
+            ratio = firstSideOffsetRatio + nextSideOffsetIncrement * (magnitude - 1)
+        }
+        return (distance >= 0 ? 1 : -1) * ratio * coverSide
+    }
+
+    static func rotationDegrees(distance: CGFloat) -> Double {
+        Double(max(-1, min(1, distance))) * sideRotationDegrees
+    }
+
+    static func scale(distance: CGFloat) -> CGFloat {
+        1 - (1 - sideScale) * min(abs(distance), 1)
+    }
+
+    static func darkening(distance: CGFloat) -> Double {
+        let magnitude = abs(distance)
+        guard magnitude > 0.001 else { return 0 }
+        let first = firstSideDarkening * Double(min(magnitude, 1))
+        let extra = additionalSideDarkening * max(0, Double(magnitude) - 1)
+        return min(maxDarkening, first + extra)
+    }
+}
+
+struct CodaCoverCardProjection: GeometryEffect {
+    var angleDegrees: Double
+    var m34: CGFloat
+    var scale: CGFloat
+
+    var animatableData: AnimatablePair<Double, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(angleDegrees, AnimatablePair(m34, scale)) }
+        set {
+            angleDegrees = newValue.first
+            m34 = newValue.second.first
+            scale = newValue.second.second
+        }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        var transform = CATransform3DIdentity
+        transform.m34 = m34
+        let centerX = size.width / 2
+        let centerY = size.height / 2
+        transform = CATransform3DTranslate(transform, centerX, centerY, 0)
+        transform = CATransform3DRotate(transform, CGFloat(angleDegrees * .pi / 180), 0, 1, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, -centerX, -centerY, 0)
+        return ProjectionTransform(transform)
+    }
 }
 
 struct CodaCoverFlowView: View {
@@ -102,17 +186,20 @@ struct CodaCoverFlowView: View {
     private var snapAnimation: Animation {
         reduceMotion
             ? .easeOut(duration: 0.16)
-            : .spring(response: 0.42, dampingFraction: 0.82)
+            : .spring(response: 0.38, dampingFraction: 1.0)
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let screenShortSide = min(UIScreen.main.bounds.width, UIScreen.main.bounds.height)
-            let landscapeHeight = max(proxy.size.height, screenShortSide)
-            let side = CodaCoverFlowMetrics.centerSide(landscapeHeight: landscapeHeight)
-            let spacing = CodaCoverFlowMetrics.spacing(coverSide: side)
-            let reflection = CodaCoverFlowMetrics.reflectionHeight(coverSide: side)
-            let displayPosition = CGFloat(currentIndex) - (spacing > 0 ? dragTranslation / spacing : 0)
+            let screen = UIScreen.main.bounds.size
+            let landscapeWidth = max(screen.width, screen.height)
+            let landscapeHeight = min(screen.width, screen.height)
+            let side = CodaCoverFlowSpec.centerSide(landscapeWidth: landscapeWidth, landscapeHeight: landscapeHeight)
+            let reflection = CodaCoverFlowSpec.reflectionHeight(coverSide: side)
+            let transition = CodaCoverFlowSpec.transitionDistance(coverSide: side)
+            let displayPosition = CGFloat(currentIndex) - (transition > 0 ? dragTranslation / transition : 0)
+            let centerX = proxy.size.width / 2
+            let centerY = proxy.size.height * CodaCoverFlowSpec.centerYFraction
 
             ZStack {
                 Color.black
@@ -124,19 +211,26 @@ struct CodaCoverFlowView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 } else {
                     ZStack {
-                        ForEach(visibleIndices(center: currentIndex), id: \.self) { index in
-                            let relative = CGFloat(index) - displayPosition
-                            if abs(relative) <= CGFloat(CodaCoverFlowMetrics.maxCoversPerSide) + 0.05 {
-                            coverCard(index: index, side: side, reflection: reflection)
-                                .frame(width: side, height: side + reflection)
-                                .offset(x: relative * spacing)
-                                .rotation3DEffect(
-                                    .degrees(CodaCoverFlowMetrics.yRotation(forRelativePosition: relative)),
-                                    axis: (x: 0, y: 1, z: 0),
-                                    anchor: .center,
-                                    perspective: 0.72
+                        ForEach(Array(items.indices), id: \.self) { index in
+                            let distance = CGFloat(index) - displayPosition
+                            if abs(distance) <= CGFloat(CodaCoverFlowSpec.maxCoversPerSide) + 0.05 {
+                                coverCard(
+                                    index: index,
+                                    side: side,
+                                    reflection: reflection,
+                                    distance: distance
                                 )
-                                .zIndex(-Double(abs(relative)))
+                                .frame(width: side, height: side + reflection)
+                                .modifier(CodaCoverCardProjection(
+                                    angleDegrees: CodaCoverFlowSpec.rotationDegrees(distance: distance),
+                                    m34: CodaCoverFlowSpec.m34Factor / max(side, 1),
+                                    scale: CodaCoverFlowSpec.scale(distance: distance)
+                                ))
+                                .position(
+                                    x: centerX + CodaCoverFlowSpec.offset(distance: distance, coverSide: side),
+                                    y: centerY + reflection / 2
+                                )
+                                .zIndex(-Double(abs(distance)))
                                 .onTapGesture {
                                     if index == currentIndex && abs(dragTranslation) < 0.5 {
                                         onActivate(currentIndex)
@@ -153,37 +247,35 @@ struct CodaCoverFlowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(
-                        DragGesture(minimumDistance: 6)
+                        DragGesture(minimumDistance: 4)
                             .onChanged { value in
-                                guard !items.isEmpty, spacing > 0 else { return }
+                                guard !items.isEmpty, transition > 0 else { return }
                                 if feedbackIndex != currentIndex { feedbackIndex = currentIndex }
                                 let resisted = tracker.resistedTranslation(
                                     value.translation.width,
                                     base: currentIndex,
-                                    spacing: spacing
+                                    spacing: transition
                                 )
                                 dragTranslation = resisted
                                 let next = tracker.nearestIndex(
                                     base: currentIndex,
                                     translation: resisted,
-                                    spacing: spacing
+                                    spacing: transition
                                 )
                                 if next != feedbackIndex {
                                     feedbackIndex = next
-                                    let feedback = UISelectionFeedbackGenerator()
-                                    feedback.prepare()
-                                    feedback.selectionChanged()
+                                    playSelectionFeedback()
                                 }
                             }
-                            .onEnded { _ in
-                                guard !items.isEmpty, spacing > 0 else {
+                            .onEnded { value in
+                                guard !items.isEmpty, transition > 0 else {
                                     dragTranslation = 0
                                     return
                                 }
                                 let target = tracker.nearestIndex(
                                     base: currentIndex,
-                                    translation: dragTranslation,
-                                    spacing: spacing
+                                    translation: value.predictedEndTranslation.width,
+                                    spacing: transition
                                 )
                                 withAnimation(snapAnimation) {
                                     currentIndex = target
@@ -194,27 +286,47 @@ struct CodaCoverFlowView: View {
                             }
                     )
                 }
+                if !items.isEmpty {
+                    caption(for: items[min(max(0, currentIndex), items.count - 1)])
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onAppear {
+                CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public) size=\(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
             }
         }
         .background(Color.black)
         .accessibilityIdentifier("CodaCoverFlow")
-        .onAppear {
-            syncTracker()
-            CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public)")
-        }
+        .onAppear { syncTracker() }
         .onChange(of: items.count) { _ in syncTracker() }
         .onChange(of: items.map(\.id)) { _ in syncTracker() }
     }
 
-    private func visibleIndices(center: Int) -> [Int] {
-        guard !items.isEmpty else { return [] }
-        let lower = max(0, center - CodaCoverFlowMetrics.maxCoversPerSide)
-        let upper = min(items.count - 1, center + CodaCoverFlowMetrics.maxCoversPerSide)
-        return Array(lower...upper)
+    private func caption(for item: CodaCoverFlowItem) -> some View {
+        VStack(spacing: 2) {
+            Text(item.title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .accessibilityIdentifier("封面流标题")
+            if !item.subtitle.isEmpty {
+                Text(item.subtitle)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("封面流副标题")
+            }
+        }
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, 8)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
     }
 
-    private func coverCard(index: Int, side: CGFloat, reflection: CGFloat) -> some View {
+    private func coverCard(index: Int, side: CGFloat, reflection: CGFloat, distance: CGFloat) -> some View {
         let item = items[index]
+        let darkening = CodaCoverFlowSpec.darkening(distance: distance)
         return VStack(spacing: 0) {
             Artwork(
                 url: item.artworkURL,
@@ -224,9 +336,10 @@ struct CodaCoverFlowView: View {
             )
             .frame(width: side, height: side)
             .clipped()
+            .overlay(Color.black.opacity(darkening))
             .overlay {
                 RoundedRectangle(cornerRadius: 7)
-                    .stroke(Color.white.opacity(index == currentIndex ? 0.10 : 0.04), lineWidth: 0.5)
+                    .stroke(Color.white.opacity(abs(distance) < 0.5 ? 0.10 : 0.04), lineWidth: 0.5)
             }
 
             Artwork(
@@ -239,11 +352,12 @@ struct CodaCoverFlowView: View {
             .scaleEffect(y: -1)
             .frame(width: side, height: reflection, alignment: .top)
             .clipped()
+            .overlay(Color.black.opacity(darkening))
             .mask(
                 LinearGradient(
                     stops: [
-                        .init(color: Color.white.opacity(CodaCoverFlowMetrics.reflectionTopOpacity), location: 0),
-                        .init(color: Color.white.opacity(CodaCoverFlowMetrics.reflectionBottomOpacity), location: 1)
+                        .init(color: Color.white.opacity(CodaCoverFlowSpec.reflectionTopOpacity), location: 0),
+                        .init(color: Color.white.opacity(CodaCoverFlowSpec.reflectionBottomOpacity), location: 1)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -257,15 +371,27 @@ struct CodaCoverFlowView: View {
     private func select(_ index: Int) {
         let target = min(max(0, index), max(0, items.count - 1))
         guard target != currentIndex else { return }
-        let feedback = UISelectionFeedbackGenerator()
-        feedback.prepare()
-        feedback.selectionChanged()
+        guard reduceMotion == false else {
+            currentIndex = target
+            dragTranslation = 0
+            playSelectionFeedback()
+            feedbackIndex = target
+            tracker = CodaCoverFlowTracker(count: items.count, index: target)
+            return
+        }
+        playSelectionFeedback()
         withAnimation(snapAnimation) {
             currentIndex = target
             dragTranslation = 0
         }
         feedbackIndex = target
         tracker = CodaCoverFlowTracker(count: items.count, index: target)
+    }
+
+    private func playSelectionFeedback() {
+        let feedback = UISelectionFeedbackGenerator()
+        feedback.prepare()
+        feedback.selectionChanged()
     }
 
     private func syncTracker() {

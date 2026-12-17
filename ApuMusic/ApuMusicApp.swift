@@ -108,6 +108,7 @@ struct MusicShell: View {
             NowPlayingScreen().environmentObject(player).accessibilityIdentifier("正在播放")
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+                .clearPresentationBackground()
         }
         .alert("收藏提示", isPresented: Binding(
             get: { favorites.errorMessage != nil },
@@ -663,11 +664,14 @@ struct LibraryScreen: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geometry in
-                if geometry.size.width > geometry.size.height {
-                    landscapeCoverFlow
-                } else {
-                    portraitList
+                Group {
+                    if geometry.size.width > geometry.size.height {
+                        landscapeCoverFlow
+                    } else {
+                        portraitList
+                    }
                 }
+                .statusBarHidden(geometry.size.width > geometry.size.height)
             }
             .background(Color.black)
             .navigationTitle("我的收藏")
@@ -777,6 +781,7 @@ struct LibraryScreen: View {
             CodaCoverFlowItem(
                 id: "favorites",
                 title: "喜欢的歌曲",
+                subtitle: "\(favoriteLibrary.tracks.count) 首歌曲",
                 artworkURL: favoriteCover?.artworkURL(tier: "large"),
                 fallbackURL: favoriteCover?.artworkURL(tier: "medium")
             ),
@@ -787,6 +792,7 @@ struct LibraryScreen: View {
             CodaCoverFlowItem(
                 id: "downloaded",
                 title: "已下载",
+                subtitle: "\(DownloadStore.tracks.count) 首歌曲",
                 artworkURL: downloaded?.track.artworkURL(tier: "large"),
                 fallbackURL: downloaded?.track.artworkURL(tier: "medium")
             ),
@@ -798,6 +804,7 @@ struct LibraryScreen: View {
                 CodaCoverFlowItem(
                     id: "local-\(playlist.id)",
                     title: playlist.name,
+                    subtitle: "\(playlist.tracks.count) 首歌曲",
                     artworkURL: coverTrack?.artworkURL(tier: "large"),
                     fallbackURL: coverTrack?.artworkURL(tier: "medium")
                 ),
@@ -809,6 +816,7 @@ struct LibraryScreen: View {
                 CodaCoverFlowItem(
                     id: "imported-\(playlist.id)",
                     title: playlist.name,
+                    subtitle: "\(playlist.trackCount ?? 0) 首歌曲",
                     artworkURL: Track.artworkURL(playlist.cover, tier: "large"),
                     fallbackURL: Track.artworkURL(playlist.cover, tier: "medium")
                 ),
@@ -848,11 +856,14 @@ struct PlaylistScreen: View {
     @State private var message = ""
     var body: some View {
         GeometryReader { geometry in
-            if geometry.size.width > geometry.size.height {
-                landscapeCoverFlow
-            } else {
-                portraitList
+            Group {
+                if geometry.size.width > geometry.size.height {
+                    landscapeCoverFlow
+                } else {
+                    portraitList
+                }
             }
+            .statusBarHidden(geometry.size.width > geometry.size.height)
         }
         .background(Color.black)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -901,6 +912,7 @@ struct PlaylistScreen: View {
             CodaCoverFlowItem(
                 id: track.id,
                 title: track.song,
+                subtitle: track.singer,
                 artworkURL: track.artworkURL(tier: "large"),
                 fallbackURL: track.artworkURL(tier: "medium")
             )
@@ -932,11 +944,14 @@ struct LocalPlaylistScreen: View {
     private var missingCount: Int { tracks.filter { !$0.canPlay }.count }
     var body: some View {
         GeometryReader { geometry in
-            if geometry.size.width > geometry.size.height {
-                landscapeCoverFlow
-            } else {
-                portraitList
+            Group {
+                if geometry.size.width > geometry.size.height {
+                    landscapeCoverFlow
+                } else {
+                    portraitList
+                }
             }
+            .statusBarHidden(geometry.size.width > geometry.size.height)
         }
         .background(Color.black)
         .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
@@ -980,6 +995,7 @@ struct LocalPlaylistScreen: View {
             CodaCoverFlowItem(
                 id: track.id,
                 title: track.song,
+                subtitle: track.singer,
                 artworkURL: track.artworkURL(tier: "large"),
                 fallbackURL: track.artworkURL(tier: "medium")
             )
@@ -1058,6 +1074,15 @@ private struct PlayerExclusionFramesKey: PreferenceKey {
 }
 
 private extension View {
+    @ViewBuilder
+    func clearPresentationBackground() -> some View {
+        if #available(iOS 16.4, *) {
+            self.presentationBackground(.clear)
+        } else {
+            self
+        }
+    }
+
     /// Registers a region that must not start a page-wide song swipe.
     func playerExclusionZone() -> some View {
         background(GeometryReader { proxy in
@@ -1175,6 +1200,14 @@ struct AudioSettingsScreen: View {
                     }
                 }
             }
+            Section {
+                Text(AppVersion.displayString)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("版本号")
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Color.black)
@@ -1215,7 +1248,11 @@ struct NowPlayingScreen: View {
         GeometryReader { geometry in
             let landscape = geometry.size.width > geometry.size.height
             ZStack {
-                CodaAmbientBackground(palette: palette, isPlaying: player.isPlaying)
+                CodaAmbientBackground(
+                    artworkURL: player.current?.artworkURL(tier: "large"),
+                    fallbackURL: player.current?.artworkURL(tier: "medium"),
+                    isPlaying: player.isPlaying
+                )
                 VStack(spacing: 0) {
                     playerHeader
                     if landscape {
@@ -1694,7 +1731,7 @@ struct LyricsScreen: View {
                             .multilineTextAlignment(.center).padding(.horizontal, 28)
                         Spacer(minLength: 0)
                     } else {
-                        PlayingLyrics(lyrics: lyrics, height: nil)
+                        PlayingLyrics(lyrics: lyrics, height: nil, isFullScreen: true)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1732,12 +1769,15 @@ struct LyricsControlBar: View {
 
 struct PlayingLyrics: View {
     @ObservedObject var lyrics: PlaybackLyrics
+    @EnvironmentObject private var player: Player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var clock = CodaKaraokeClock()
     @State private var followPolicy = LyricsFollowPolicy()
     @State private var scrollTask: Task<Void, Never>?
     @State private var lyricDragActive = false
     /// `nil` lets the scroll view take all remaining height (full-screen use).
     var height: CGFloat? = 150
+    var isFullScreen: Bool = false
 
     var body: some View {
         if lyrics.lines.isEmpty {
@@ -1748,32 +1788,30 @@ struct PlayingLyrics: View {
             GeometryReader { geometry in
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(spacing: 18) {
+                        LazyVStack(alignment: .leading, spacing: 18) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                                 let active = index == lyrics.currentIndex
+                                let distance = abs(index - lyrics.currentIndex)
                                 let translation = lyrics.translations.indices.contains(index) ? lyrics.translations[index] : nil
-                                let normalized = active ? CodaLyricTiming.normalizedWords(forLineAt: index, in: lyrics.lines) : nil
-                                let lineAnimation = CodaLyricsMotion.animation(
-                                    forLine: index,
-                                    current: lyrics.currentIndex,
-                                    count: lyrics.lines.count,
-                                    reduceMotion: reduceMotion
-                                )
-                                CodaLyricLineView(
+                                let segments = CodaKaraokeTiming.segments(forLineAt: index, in: lyrics.lines)
+                                CodaKaraokeLineView(
+                                    clock: clock,
+                                    index: index,
                                     line: line,
                                     translation: translation,
                                     active: active,
-                                    position: lyrics.position,
-                                    normalizedWords: normalized,
+                                    distance: distance,
+                                    segments: segments,
                                     reduceMotion: reduceMotion,
-                                    animation: lineAnimation,
                                     animationKey: lyrics.currentIndex
                                 )
                                 .id(index)
                             }
                         }
-                        .padding(.top, max(30, geometry.size.height * CodaLyricsMotion.focusAnchorY))
-                        .padding(.bottom, max(30, geometry.size.height * (1 - CodaLyricsMotion.focusAnchorY)))
+                        .padding(.horizontal, isFullScreen ? 24 : 0)
+                        .padding(.top, max(30, geometry.size.height * CodaKaraokeStyle.focusAnchorY))
+                        .padding(.bottom, max(30, geometry.size.height * (1 - CodaKaraokeStyle.focusAnchorY)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: height)
@@ -1797,23 +1835,29 @@ struct PlayingLyrics: View {
                                 try? await Task.sleep(for: .seconds(3))
                                 guard !Task.isCancelled,
                                       followPolicy.canFollow(at: ProcessInfo.processInfo.systemUptime) else { return }
-                                withAnimation(.easeInOut(duration: 0.25)) {
-                                    proxy.scrollTo(lyrics.currentIndex, anchor: CodaLyricsMotion.focusAnchor)
+                                withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .easeInOut(duration: 0.25)) {
+                                    proxy.scrollTo(lyrics.currentIndex, anchor: CodaKaraokeStyle.focusAnchor)
                                 }
                             }
                         })
-                    .onAppear { proxy.scrollTo(lyrics.currentIndex, anchor: CodaLyricsMotion.focusAnchor) }
+                    .onAppear {
+                        clock.start { player.currentPlaybackSeconds() }
+                        proxy.scrollTo(lyrics.currentIndex, anchor: CodaKaraokeStyle.focusAnchor)
+                    }
                     .onChange(of: lyrics.currentIndex) { index in
                         guard followPolicy.canFollow(at: ProcessInfo.processInfo.systemUptime) else { return }
                         let animation: Animation = reduceMotion
                             ? .easeInOut(duration: 0.2)
-                            : .spring(response: CodaLyricsMotion.springResponse,
-                                      dampingFraction: CodaLyricsMotion.springDampingFraction)
+                            : .spring(response: CodaKaraokeStyle.springResponse,
+                                      dampingFraction: CodaKaraokeStyle.springDampingFraction)
                         withAnimation(animation) {
-                            proxy.scrollTo(index, anchor: CodaLyricsMotion.focusAnchor)
+                            proxy.scrollTo(index, anchor: CodaKaraokeStyle.focusAnchor)
                         }
                     }
-                    .onDisappear { scrollTask?.cancel() }
+                    .onDisappear {
+                        scrollTask?.cancel()
+                        clock.stop()
+                    }
                 }
             }.frame(height: height)
         }

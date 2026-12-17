@@ -995,6 +995,14 @@ final class Player: ObservableObject {
         lyrics.follow(position: seconds)
         updateLockScreen()
     }
+
+    /// Smooth playback position for CADisplayLink-driven karaoke lyrics.
+    func currentPlaybackSeconds() -> Double {
+        if let seconds = engine?.currentTime().seconds, seconds.isFinite {
+            return max(0, seconds)
+        }
+        return max(0, progress.timing.position)
+    }
     func next() async {
         guard !queue.isEmpty else { return }
         if fmActive {

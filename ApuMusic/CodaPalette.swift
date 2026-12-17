@@ -64,7 +64,10 @@ enum CoverColorExtractor {
     }
 
     static func palette(from image: UIImage) -> CoverPalette {
-        guard let cgImage = image.cgImage else { return .fallback(.darkGray) }
+        guard let cgImage = image.cgImage else {
+            CodaLog.logger.notice("palette extractor failed reason=missingCGImage")
+            return .fallback(.darkGray)
+        }
         let side = 64
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         let rendered = bytes.withUnsafeMutableBytes { buffer -> Bool in
@@ -75,13 +78,16 @@ enum CoverColorExtractor {
                 bitsPerComponent: 8,
                 bytesPerRow: side * 4,
                 space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
             ) else { return false }
             context.interpolationQuality = .medium
             context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true
         }
-        guard rendered else { return .fallback(.darkGray) }
+        guard rendered else {
+            CodaLog.logger.notice("palette extractor failed reason=contextRender")
+            return .fallback(.darkGray)
+        }
 
         var samples: [CoverRGB] = []
         samples.reserveCapacity(side * side)
@@ -93,6 +99,10 @@ enum CoverColorExtractor {
             let green = min(255.0, Double(bytes[offset + 1]) * scale) / 255.0
             let blue = min(255.0, Double(bytes[offset + 2]) * scale) / 255.0
             samples.append(CoverRGB(r: red, g: green, b: blue))
+        }
+        guard !samples.isEmpty else {
+            CodaLog.logger.notice("palette extractor failed reason=emptySamples")
+            return .fallback(.darkGray)
         }
         return extract(samples: samples)
     }
@@ -310,9 +320,11 @@ final class CoverPaletteCache {
         }
         CodaLog.logger.notice("palette extract start key=\(key, privacy: .public)")
         let extractor = self.extractor
-        let extracted = await Task.detached(priority: .utility) {
-            extractor(image)
-        }.value
+        let extracted: CoverPalette = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: extractor(image))
+            }
+        }
         store(extracted, forKey: key)
         CodaLog.logger.notice("palette extract done key=\(key, privacy: .public) \(CodaLog.paletteDescription(extracted), privacy: .public)")
         return extracted

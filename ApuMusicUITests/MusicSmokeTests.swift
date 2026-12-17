@@ -236,7 +236,7 @@ final class MusicSmokeTests: XCTestCase {
         if found {
             let slider = app.sliders.firstMatch
             if slider.waitForExistence(timeout: 3) {
-                slider.adjust(toNormalizedSliderPosition: 0.2)
+                slider.adjust(toNormalizedSliderPosition: 0.212)
             }
             let progress = waitForLyricProgress(activeLine, timeout: 6)
             attach(app.screenshot(), name: "build24全屏歌词")
