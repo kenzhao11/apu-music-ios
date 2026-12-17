@@ -197,7 +197,11 @@ struct CodaCoverFlowView: View {
             }
         }
         .background(Color.black)
-        .onAppear { syncTracker() }
+        .accessibilityIdentifier("CodaCoverFlow")
+        .onAppear {
+            syncTracker()
+            CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public)")
+        }
         .onChange(of: items.count) { _ in syncTracker() }
         .onChange(of: items.map(\.id)) { _ in syncTracker() }
     }

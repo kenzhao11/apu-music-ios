@@ -37,7 +37,11 @@ struct CodaAmbientBackground: View {
             }
         }
         .ignoresSafeArea()
-        .onAppear { syncClock() }
+        .accessibilityIdentifier("CodaAmbientBackground")
+        .onAppear {
+            syncClock()
+            CodaLog.logger.notice("ambient appear palette=\(CodaLog.paletteDescription(palette), privacy: .public) active=\(shouldRun, privacy: .public)")
+        }
         .onDisappear { pauseClock() }
         .onChange(of: scenePhase) { _ in
             if scenePhase == .active { resumeClock() } else { pauseClock() }

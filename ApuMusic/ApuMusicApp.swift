@@ -1415,23 +1415,33 @@ struct NowPlayingScreen: View {
     @MainActor
     private func loadPalette(for url: URL?) async {
         guard let url else {
+            CodaLog.logger.notice("palette failed reason=no-url fallback=darkGray")
             crossfadePalette(.fallback(.darkGray))
             return
         }
+        CodaLog.logger.notice("palette start url=\(url.absoluteString, privacy: .public)")
         if let cached = CoverPaletteCache.shared.cachedPalette(forKey: url.absoluteString) {
+            CodaLog.logger.notice("palette immediate cache key=\(url.absoluteString, privacy: .public) \(CodaLog.paletteDescription(cached), privacy: .public)")
             crossfadePalette(cached)
             return
         }
         guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 64), !Task.isCancelled else {
+            CodaLog.logger.notice("palette failed reason=image-unavailable key=\(url.absoluteString, privacy: .public)")
             if !Task.isCancelled { crossfadePalette(.fallback(.darkGray)) }
             return
         }
         if Task.isCancelled { return }
         // While the background extraction is pending, use the existing
         // single-color policy as the immediate fallback.
-        crossfadePalette(.fallbackColor(image))
+        let fallback = CoverPalette.fallbackColor(image)
+        CodaLog.logger.notice("palette fallback key=\(url.absoluteString, privacy: .public) \(CodaLog.paletteDescription(fallback), privacy: .public)")
+        crossfadePalette(fallback)
         let extracted = await CoverPaletteCache.shared.palette(for: url, image: image)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else {
+            CodaLog.logger.notice("palette failed reason=task-cancelled-after-extract key=\(url.absoluteString, privacy: .public)")
+            return
+        }
+        CodaLog.logger.notice("palette applied key=\(url.absoluteString, privacy: .public) \(CodaLog.paletteDescription(extracted), privacy: .public)")
         crossfadePalette(extracted)
     }
 

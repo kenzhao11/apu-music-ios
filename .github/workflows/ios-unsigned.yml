@@ -80,6 +80,14 @@ jobs:
           set +e
           xcrun xcresulttool get test-results summary --path ApuMusicTests.xcresult | tee simulator-tests-summary.log
 
+      - name: Export Coda simulator logs
+        if: always()
+        run: |
+          set +e
+          xcrun simctl spawn booted log show --last 25m --info --style compact \
+            --predicate 'subsystem == "ApuMusic" AND category == "coda"' > coda-simulator.log 2>&1
+          cat coda-simulator.log
+
       - name: Export main-page screenshots
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -142,6 +150,7 @@ jobs:
             ApuMusicTests.xcresult
             simulator-tests-summary.log
             simulator-tests.log
+            coda-simulator.log
             unit-tests-build.log
             api-stub.log
           retention-days: 14

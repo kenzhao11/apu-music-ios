@@ -268,6 +268,14 @@ struct CodaLyricLineView: View {
         .blur(radius: (!active && !reduceMotion) ? CodaLyricsMotion.inactiveBlur : 0)
         .frame(maxWidth: .infinity)
         .animation(animation, value: animationKey)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.text.isEmpty ? "♪" : line.text)
+        .accessibilityIdentifier(active ? "当前歌词行" : "歌词行-\(Int(line.start * 1000))")
+        .accessibilityValue(String(format: "%.2f", CodaLyricTiming.fillProgress(start: line.start, end: line.end, position: position)))
+        .task(id: "\(active)-\(normalizedWords?.count ?? -1)") {
+            guard active else { return }
+            CodaLog.logger.notice("lyrics active line=\(line.start, privacy: .public) normalizedWords=\(normalizedWords?.count ?? -1, privacy: .public)")
+        }
     }
 
     @ViewBuilder

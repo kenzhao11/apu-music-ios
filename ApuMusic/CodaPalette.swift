@@ -304,12 +304,17 @@ final class CoverPaletteCache {
     }
 
     func palette(forKey key: String, image: UIImage) async -> CoverPalette {
-        if let cached = cachedPalette(forKey: key) { return cached }
+        if let cached = cachedPalette(forKey: key) {
+            CodaLog.logger.notice("palette cache hit key=\(key, privacy: .public) \(CodaLog.paletteDescription(cached), privacy: .public)")
+            return cached
+        }
+        CodaLog.logger.notice("palette extract start key=\(key, privacy: .public)")
         let extractor = self.extractor
         let extracted = await Task.detached(priority: .utility) {
             extractor(image)
         }.value
         store(extracted, forKey: key)
+        CodaLog.logger.notice("palette extract done key=\(key, privacy: .public) \(CodaLog.paletteDescription(extracted), privacy: .public)")
         return extracted
     }
 }

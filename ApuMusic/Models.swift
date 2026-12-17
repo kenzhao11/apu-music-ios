@@ -532,6 +532,10 @@ struct Track: Codable, Identifiable, Hashable {
               var parts = URLComponents(string: value), let host = parts.host?.lowercased(),
               ["http", "https"].contains(parts.scheme?.lowercased() ?? ""), parts.user == nil, parts.password == nil else { return nil }
         let original = parts.url
+        // UI tests serve deterministic local covers over plain HTTP; production
+        // artwork URLs keep the existing HTTPS normalization below.
+        if ProcessInfo.processInfo.environment["UITEST_MODE"] == "1",
+           host == "127.0.0.1" || host == "localhost" { return original }
         let signedKeys = ["rs", "sig", "sign", "signature", "token", "auth", "expires", "x-amz-signature", "x-amz-credential", "x-amz-security-token", "x-goog-signature", "x-goog-credential", "x-goog-security-token"]
         if (parts.queryItems ?? []).contains(where: { signedKeys.contains($0.name.lowercased()) }) {
             if parts.scheme?.lowercased() == "http" { parts.scheme = "https" }

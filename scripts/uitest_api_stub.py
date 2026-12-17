@@ -5,34 +5,72 @@ import json
 import re
 import struct
 import sys
+import zlib
 
+
+ART_BASE = "http://127.0.0.1:18765/api/v1/art"
+
+
+def _cover_png(colors):
+    width = height = 64
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        for x in range(width):
+            index = (0 if x < width // 2 else 1) + (0 if y < height // 2 else 2)
+            raw.extend(colors[index])
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw)))
+            + chunk(b"IEND", b""))
+
+
+COVERS = {
+    "cover-hello.png": _cover_png([(232, 56, 48), (248, 170, 38), (118, 42, 190), (24, 166, 156)]),
+    "cover-2.png": _cover_png([(28, 108, 228), (46, 204, 113), (230, 70, 160), (250, 210, 80)]),
+    "cover-3.png": _cover_png([(255, 92, 66), (255, 196, 70), (64, 88, 220), (150, 64, 200)]),
+}
+
+
+def _lyric_cube(start_ms, end_ms, text):
+    step = (end_ms - start_ms) // len(text)
+    return [[start_ms + i * step, start_ms + (i + 1) * step, ch] for i, ch in enumerate(text)]
+
+
+LYRIC_LINES = [
+    {"start": 0, "end": 100000, "words": _lyric_cube(0, 100000, "逐字填充示例真清楚啊")},
+    {"start": 100000, "end": 200000, "words": _lyric_cube(100000, 200000, "第二行也看得到歌词")},
+    {"start": 200000, "end": 300000, "words": _lyric_cube(200000, 300000, "最后一行覆盖整首歌")},
+]
 
 TRACKS = [
     {"id": "2138", "platform": "tencent", "song": "Hello", "singer": "Adele",
-     "album": "Hello", "duration": 295, "cover": "", "source_id": "002Il7Ya1tZ6UZ",
+     "album": "Hello", "duration": 295, "cover": f"{ART_BASE}/cover-hello.png", "source_id": "002Il7Ya1tZ6UZ",
      "playable": True},
     {"id": "artist-hello", "platform": "netease", "song": "Hello", "singer": "Adele",
-     "album": "Test Album", "duration": 240, "cover": "", "source_id": "artist-hello",
+     "album": "Test Album", "duration": 240, "cover": f"{ART_BASE}/cover-2.png", "source_id": "artist-hello",
      "playable": True},
     {"id": "35847388", "platform": "netease", "song": "Hello", "singer": "Adele",
-     "album": "Hello", "duration": 295, "cover": "", "source_id": "35847388",
+     "album": "Hello", "duration": 295, "cover": f"{ART_BASE}/cover-3.png", "source_id": "35847388",
      "playable": True},
     {"id": "unavailable", "platform": "", "song": "Unavailable", "singer": "Unknown",
      "status": "missing", "playable": False},
 ]
 PLAYLIST = {
-    "id": "spotify-liked", "name": "Spotify 喜欢的歌曲", "cover": "",
+    "id": "spotify-liked", "name": "Spotify 喜欢的歌曲", "cover": f"{ART_BASE}/cover-2.png",
     "track_count": 2, "matched": 2, "unmatched": 0, "updatedAt": 0,
 }
 PLAYLIST_DETAIL = {
-    "id": "spotify-liked", "name": "Spotify 喜欢的歌曲", "cover": "",
+    "id": "spotify-liked", "name": "Spotify 喜欢的歌曲", "cover": f"{ART_BASE}/cover-2.png",
     "items": [{**track, "status": "matched"} for track in TRACKS[:2]],
 }
 # 25 首互不重复的桩曲：UITest 连切 20 首须能按歌名断言一轮内不重复（
 # 旧 3 首池循环切 20 次必然重复，断言不了「20 首不重复」）。
 FM_POOL = [
     {"spotify_id": f"fm-spotify-{i}", "title": f"FM Song {i:02d}", "artist": "FM Tester",
-     "album": "FM", "duration": 30, "cover": "", "platform": "tencent",
+     "album": "FM", "duration": 30, "cover": f"{ART_BASE}/cover-hello.png", "platform": "tencent",
      "source_id": f"fm-src-{i}", "tier": "A"}
     for i in range(1, 26)
 ]
@@ -103,6 +141,18 @@ class Handler(BaseHTTPRequestHandler):
         route = url.path
         if route == "/health" or route == "/api/v1/health":
             return self.send_json({"ok": True})
+        if route.startswith("/api/v1/art/"):
+            data = COVERS.get(route.rsplit("/", 1)[-1])
+            if data is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if route == "/api/v1/auth/config":
             return self.send_json({"enabled": False})
         if route == "/api/v1/platforms":
@@ -140,9 +190,8 @@ class Handler(BaseHTTPRequestHandler):
         if route.endswith("/loudness"):
             return self.send_json({"available": False})
         if route.startswith("/api/v1/lyrics"):
-            return self.send_json({"available": True, "plain": "Hello\nHow are you?", "words": [
-                {"start": 0, "end": 30, "words": [[0, 2, "Hello"]]},
-            ]})
+            plain = "\n".join("".join(word[2] for word in line["words"]) for line in LYRIC_LINES)
+            return self.send_json({"available": True, "plain": plain, "words": LYRIC_LINES})
         if route == "/api/v1/fm/pool":
             return self.send_json({"tracks": FM_POOL})
         if route.startswith("/api/v1/playbacks/") and route.endswith("/audio"):
