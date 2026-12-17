@@ -998,10 +998,14 @@ final class Player: ObservableObject {
 
     /// Smooth playback position for CADisplayLink-driven karaoke lyrics.
     func currentPlaybackSeconds() -> Double {
+        let fallback = max(0, progress.timing.position)
         if let seconds = engine?.currentTime().seconds, seconds.isFinite {
-            return max(0, seconds)
+            let smooth = max(0, seconds)
+            // Just after a seek AVPlayer can still report the old time for a
+            // few frames; use the committed seek position until it catches up.
+            return abs(smooth - fallback) > 1 ? fallback : smooth
         }
-        return max(0, progress.timing.position)
+        return fallback
     }
     func next() async {
         guard !queue.isEmpty else { return }
