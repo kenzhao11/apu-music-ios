@@ -294,9 +294,9 @@ final class MusicSmokeTests: XCTestCase {
         let lyrics = app.buttons["展开歌词"]
         XCTAssertTrue(lyrics.waitForExistence(timeout: 8), "播放页歌词卡应存在")
         let cardFrame = CGRect(x: app.frame.minX,
-                               y: app.frame.minY + app.frame.height * 0.66,
+                               y: app.frame.minY + app.frame.height * 0.87,
                                width: app.frame.width,
-                               height: app.frame.height * 0.14)
+                               height: app.frame.height * 0.13)
         var cardShot = app.screenshot()
         var cardBounds: CGRect?
         for _ in 0..<25 {
