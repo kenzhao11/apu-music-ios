@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CodaNormalizedWord: Equatable {
     let start: Double
-    let end: Double
+    var end: Double
     let text: String
 }
 

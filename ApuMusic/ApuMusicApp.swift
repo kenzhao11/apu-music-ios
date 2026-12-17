@@ -772,28 +772,26 @@ struct LibraryScreen: View {
 
     private var landscapeEntries: [(item: CodaCoverFlowItem, route: LibraryLandscapeRoute)] {
         var entries: [(item: CodaCoverFlowItem, route: LibraryLandscapeRoute)] = []
-        if let coverTrack = favoriteLibrary.tracks.first(where: { $0.artwork != nil }) ?? favoriteLibrary.tracks.first {
-            entries.append((
-                CodaCoverFlowItem(
-                    id: "favorites",
-                    title: "喜欢的歌曲",
-                    artworkURL: coverTrack.artworkURL(tier: "large"),
-                    fallbackURL: coverTrack.artworkURL(tier: "medium")
-                ),
-                .favorites
-            ))
-        }
-        if let downloaded = DownloadStore.tracks.first {
-            entries.append((
-                CodaCoverFlowItem(
-                    id: "downloaded",
-                    title: "已下载",
-                    artworkURL: downloaded.track.artworkURL(tier: "large"),
-                    fallbackURL: downloaded.track.artworkURL(tier: "medium")
-                ),
-                .downloaded
-            ))
-        }
+        let favoriteCover = favoriteLibrary.tracks.first(where: { $0.artwork != nil }) ?? favoriteLibrary.tracks.first
+        entries.append((
+            CodaCoverFlowItem(
+                id: "favorites",
+                title: "喜欢的歌曲",
+                artworkURL: favoriteCover?.artworkURL(tier: "large"),
+                fallbackURL: favoriteCover?.artworkURL(tier: "medium")
+            ),
+            .favorites
+        ))
+        let downloaded = DownloadStore.tracks.first
+        entries.append((
+            CodaCoverFlowItem(
+                id: "downloaded",
+                title: "已下载",
+                artworkURL: downloaded?.track.artworkURL(tier: "large"),
+                fallbackURL: downloaded?.track.artworkURL(tier: "medium")
+            ),
+            .downloaded
+        ))
         for playlist in localPlaylists {
             let coverTrack = playlist.tracks.first(where: { $0.artwork != nil }) ?? playlist.tracks.first
             entries.append((
@@ -933,6 +931,29 @@ struct LocalPlaylistScreen: View {
     @State private var rematchMessage = ""
     private var missingCount: Int { tracks.filter { !$0.canPlay }.count }
     var body: some View {
+        GeometryReader { geometry in
+            if geometry.size.width > geometry.size.height {
+                landscapeCoverFlow
+            } else {
+                portraitList
+            }
+        }
+        .background(Color.black)
+        .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            if missingCount > 0 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(rematching ? "匹配中…" : "重新匹配") { Task { await rematchMissing() } }
+                        .disabled(rematching)
+                        .accessibilityIdentifier("重新匹配按钮")
+                }
+            }
+        }
+        .onAppear { tracks = playlist.tracks }
+    }
+
+    private var portraitList: some View {
         List {
             if missingCount > 0 {
                 Text("\(missingCount) 首暂无音源，已留在歌单里\(rematchMessage.isEmpty ? "" : "：\(rematchMessage)")")
@@ -952,18 +973,31 @@ struct LocalPlaylistScreen: View {
             }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(Color.black)
-        .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { EditButton() }
-            if missingCount > 0 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(rematching ? "匹配中…" : "重新匹配") { Task { await rematchMissing() } }
-                        .disabled(rematching)
-                        .accessibilityIdentifier("重新匹配按钮")
-                }
+    }
+
+    private var landscapeCoverFlow: some View {
+        let items = tracks.map { track in
+            CodaCoverFlowItem(
+                id: track.id,
+                title: track.song,
+                artworkURL: track.artworkURL(tier: "large"),
+                fallbackURL: track.artworkURL(tier: "medium")
+            )
+        }
+        return CodaCoverFlowView(items: items, emptyText: "暂无歌曲") { index in
+            guard tracks.indices.contains(index) else { return }
+            let track = tracks[index]
+            guard track.canPlay else {
+                player.markUnavailable(track)
+                return
+            }
+            if player.current?.id == track.id {
+                player.toggle()
+            } else {
+                player.setQueue(tracks, start: track)
+                openPlayer()
             }
         }
-        .onAppear { tracks = playlist.tracks }
     }
 
     private func rematchMissing() async {
