@@ -208,6 +208,7 @@ enum MusicAPI {
                 throw URLError(.badServerResponse)
             }
             let payload = try? JSONDecoder().decode(PlaybackAPIError.self, from: data)
+            if payload?.timeout == true { throw URLError(.timedOut) }
             if payload?.errorCode == "unplayable" && payload?.timeout != true {
                 throw PlaybackError.unplayable(payload?.detail ?? payload?.error ?? "此歌曲暂不可用")
             }
