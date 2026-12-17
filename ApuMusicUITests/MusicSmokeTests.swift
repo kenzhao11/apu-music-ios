@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class MusicSmokeTests: XCTestCase {
@@ -186,10 +187,140 @@ final class MusicSmokeTests: XCTestCase {
         screenshot("歌单详情")
     }
 
-    private func screenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+    func testBuild24PlayerBackgroundUsesCoverArtMetal() {
+        openHelloFromSearch()
+        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
+        let playPause = app.buttons["全屏播放控制"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 8))
+        let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
+        wait(for: [playing], timeout: 15)
+        let elapsed = app.staticTexts["已播放时间"]
+        let advancing = expectation(for: NSPredicate(format: "label != %@", "0:00"), evaluatedWith: elapsed)
+        wait(for: [advancing], timeout: 10)
+
+        let firstShot = app.screenshot()
+        attach(firstShot, name: "build24播放页背景-1")
+        Thread.sleep(forTimeInterval: 2.2)
+        let secondShot = app.screenshot()
+        attach(secondShot, name: "build24播放页背景-2")
+
+        let points: [(CGFloat, CGFloat)] = [(0.02, 0.10), (0.98, 0.10), (0.02, 0.30),
+                                            (0.98, 0.30), (0.02, 0.50), (0.98, 0.50),
+                                            (0.02, 0.70), (0.98, 0.70), (0.02, 0.88),
+                                            (0.98, 0.88)]
+        let firstSamples = points.map { sampleRGB(firstShot.image, nx: $0.0, ny: $0.1) }
+        let secondSamples = points.map { sampleRGB(secondShot.image, nx: $0.0, ny: $0.1) }
+        let vivid = secondSamples.filter { rgb in
+            let high = max(rgb.r, max(rgb.g, rgb.b))
+            let low = min(rgb.r, min(rgb.g, rgb.b))
+            return high >= 28 && high - low >= 10
+        }
+        XCTAssertGreaterThanOrEqual(vivid.count, 2, "播放页背景应显示封面色彩，实际采样=\(secondSamples)")
+        let changed = zip(firstSamples, secondSamples).contains { pair in
+            let old = pair.0
+            let new = pair.1
+            return abs(old.r - new.r) + abs(old.g - new.g) + abs(old.b - new.b) >= 6
+        }
+        XCTAssertTrue(changed, "播放页背景应持续流动，两帧采样未变化=\(firstSamples)/\(secondSamples)")
+    }
+
+    func testBuild24FullScreenLyricsShowWordFillMidLine() {
+        openHelloFromSearch()
+        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
+        let lyrics = app.buttons["展开歌词"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
+        lyrics.tap()
+        XCTAssertTrue(app.buttons["关闭歌词"].waitForExistence(timeout: 5))
+
+        let activeLine = app.descendants(matching: .any)["当前歌词行"]
+        let found = activeLine.waitForExistence(timeout: 5)
+        if found {
+            let slider = app.sliders.firstMatch
+            if slider.waitForExistence(timeout: 3) {
+                slider.adjust(toNormalizedSliderPosition: 0.212)
+            }
+            let progress = waitForLyricProgress(activeLine, timeout: 6)
+            attach(app.screenshot(), name: "build24全屏歌词")
+            XCTAssertNotNil(progress, "当前歌词行缺少擦亮进度")
+            if let progress {
+                XCTAssertGreaterThan(progress, 0.15, "截图应停在逐字擦亮中段")
+                XCTAssertLessThan(progress, 0.90, "截图应停在逐字擦亮中段")
+            }
+        } else {
+            attach(app.screenshot(), name: "build24全屏歌词")
+            XCTFail("全屏歌词未暴露当前歌词行")
+        }
+    }
+
+    func testBuild24LibraryLandscapeShowsCoverFlow() {
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 8))
+        app.buttons["我的收藏"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["我的收藏页面"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
+        let found = coverFlow.waitForExistence(timeout: 8)
+        if found {
+            let caption = app.staticTexts["封面流标题"]
+            XCTAssertTrue(caption.waitForExistence(timeout: 5), "封面流应显示中间封面标题")
+            XCTAssertEqual(caption.label, "喜欢的歌曲")
+            Thread.sleep(forTimeInterval: 0.8)
+            attach(XCUIScreen.main.screenshot(), name: "build24横屏资料库封面流")
+        } else {
+            attach(XCUIScreen.main.screenshot(), name: "build24横屏资料库封面流")
+        }
+        XCTAssertTrue(found, "横屏资料库应切换到 CodaCoverFlow")
+    }
+
+    func testBuild24SettingsShowsBundleVersion() {
+        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 8))
+        app.buttons["我的收藏"].tap()
+        let settings = app.buttons["音频设置"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["音频设置"].waitForExistence(timeout: 5))
+        let version = app.staticTexts["版本号"]
+        for _ in 0..<4 where !version.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(version.waitForExistence(timeout: 5), "设置页底部应显示版本号")
+        XCTAssertTrue(version.label.hasPrefix("版本 0.1.0 (build "), "实际版本文案=\(version.label)")
+        attach(app.screenshot(), name: "build24设置版本号")
+    }
+
+    private func waitForLyricProgress(_ element: XCUIElement, timeout: TimeInterval) -> Double? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let value = element.value as? String, let progress = Double(value),
+               progress > 0.15, progress < 0.90 {
+                return progress
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        return (element.value as? String).flatMap(Double.init)
+    }
+
+    private func sampleRGB(_ image: UIImage, nx: CGFloat, ny: CGFloat) -> (r: Int, g: Int, b: Int) {
+        guard let cg = image.cgImage else { return (0, 0, 0) }
+        let x = max(0, min(cg.width - 1, Int(CGFloat(cg.width - 1) * nx)))
+        let y = max(0, min(cg.height - 1, Int(CGFloat(cg.height - 1) * ny)))
+        guard let crop = cg.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return (0, 0, 0) }
+        var pixels = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixels, width: 1, height: 1, bitsPerComponent: 8,
+                                      bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (0, 0, 0) }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (Int(pixels[0]), Int(pixels[1]), Int(pixels[2]))
+    }
+
+    private func attach(_ screenshot: XCUIScreenshot, name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = "ApuMusic-\(name)"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private func screenshot(_ name: String) {
+        attach(app.screenshot(), name: name)
     }
 }
