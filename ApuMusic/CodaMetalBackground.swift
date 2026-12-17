@@ -474,7 +474,7 @@ final class CodaMetalBackgroundView: UIView {
                 self.transitionStart = nil
             }
         }
-        let uniforms = CodaMetalUniforms(
+        var uniforms = CodaMetalUniforms(
             resolution: SIMD4<Float>(width, height, 1 / width, 1 / height),
             params: SIMD4<Float>(Float(accumulatedTime), width / height, mixAmount, hasPrevious),
             params2: SIMD4<Float>(currentTexture == nil ? 0 : 1,
