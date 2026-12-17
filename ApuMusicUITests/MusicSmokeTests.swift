@@ -204,9 +204,10 @@ final class MusicSmokeTests: XCTestCase {
         let secondShot = app.screenshot()
         attach(secondShot, name: "build24播放页背景-2")
 
-        let points: [(CGFloat, CGFloat)] = [(0.10, 0.25), (0.90, 0.25), (0.08, 0.50),
-                                            (0.92, 0.50), (0.12, 0.72), (0.88, 0.72),
-                                            (0.50, 0.12), (0.50, 0.90)]
+        let points: [(CGFloat, CGFloat)] = [(0.02, 0.10), (0.98, 0.10), (0.02, 0.30),
+                                            (0.98, 0.30), (0.02, 0.50), (0.98, 0.50),
+                                            (0.02, 0.70), (0.98, 0.70), (0.02, 0.88),
+                                            (0.98, 0.88)]
         let firstSamples = points.map { sampleRGB(firstShot.image, nx: $0.0, ny: $0.1) }
         let secondSamples = points.map { sampleRGB(secondShot.image, nx: $0.0, ny: $0.1) }
         let vivid = secondSamples.filter { rgb in

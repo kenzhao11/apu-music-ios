@@ -222,9 +222,6 @@ private enum CodaMetalShader {
         float vig = 1.0 - smoothstep(0.35, 0.98, length(v) * 0.82);
         col = col * mix(0.48, 1.0, vig);
 
-        float dither = fract(sin(dot(gl_FragCoord.xy + float2(t * 17.0, t * 9.0),
-                                   float2(12.9898, 78.233))) * 43758.5453);
-        col = col + float3((dither - 0.5) / 255.0 * 1.4);
         return clamp(col, float3(0.0), float3(1.0));
     }
 
@@ -257,6 +254,9 @@ private enum CodaMetalShader {
             float falloff = smoothstep(0.35, 0.9, length(in.uv - 0.5));
             col = col * mix(1.0, 0.60, falloff);
         }
+        float dither = fract(sin(dot(in.position.xy + float2(t * 17.0, t * 9.0),
+                                   float2(12.9898, 78.233))) * 43758.5453);
+        col = clamp(col + float3((dither - 0.5) / 255.0 * 1.4), float3(0.0), float3(1.0));
         return float4(col, 1.0);
     }
     """
