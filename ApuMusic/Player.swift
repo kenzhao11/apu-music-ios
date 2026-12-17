@@ -69,6 +69,7 @@ enum FmPlaybackPolicy {
 
     static let soundWatchdogSeconds: TimeInterval = 15
     static let watchdogDuration: Duration = .seconds(15)
+    static let startupTimeoutDuration: Duration = .seconds(30)
     static let prefetchTTL: Duration = .seconds(600)
     static let preferredForwardBufferDuration: TimeInterval = 0
     static let automaticallyWaitsToMinimizeStalling = true
@@ -94,8 +95,8 @@ enum FmPlaybackPolicy {
         }
     }
 
-    /// AVPlayerItem 的错误：超时/断网/连不上不算真失败；HTTP 4xx/5xx 或明确
-    /// 不可播放的媒体错误才算 audio error 上报。
+    /// AVPlayerItem 的错误：超时/断网/连不上不算真失败；HTTP 4xx/5xx、URL 解码
+    /// 错误或明确不可播放的媒体错误（含 AVFoundation 解码/格式错误）才算 audio error 上报。
     static func shouldReportItemFailure(_ error: Error) -> Bool {
         if let playback = error as? PlaybackError {
             if playback.isIncompletePreview { return false }
@@ -110,9 +111,22 @@ enum FmPlaybackPolicy {
             switch ns.code {
             case NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
                  NSURLErrorNotConnectedToInternet, NSURLErrorDNSLookupFailed, NSURLErrorCannotFindHost,
-                 NSURLErrorDataNotAllowed:
+                 NSURLErrorDataNotAllowed, NSURLErrorCancelled:
                 return false
-            case NSURLErrorBadServerResponse:
+            case NSURLErrorBadServerResponse, NSURLErrorCannotDecodeContentData, NSURLErrorCannotDecodeRawData:
+                return true
+            default:
+                return false
+            }
+        }
+        if ns.domain == AVFoundationErrorDomain {
+            switch ns.code {
+            case AVError.Code.decodeFailed.rawValue,
+                 AVError.Code.decoderNotFound.rawValue,
+                 AVError.Code.decoderTemporarilyUnavailable.rawValue,
+                 AVError.Code.failedToLoadMediaData.rawValue,
+                 AVError.Code.fileFormatNotRecognized.rawValue,
+                 AVError.Code.fileFailedToParse.rawValue:
                 return true
             default:
                 return false
@@ -123,6 +137,37 @@ enum FmPlaybackPolicy {
         }
         return false
     }
+
+    /// 解析错误：超时、连不上、临时未响应不算真失败（不报 fm/fail）；明确的
+    /// 解析失败/不可播放/HTTP 4xx/5xx 才报。
+    static func shouldReportResolveFailure(_ error: Error) -> Bool {
+        if let playback = error as? PlaybackError {
+            if playback.isUnplayable || playback.isIncompletePreview { return true }
+            let message = playback.errorDescription ?? ""
+            if message.contains("超时") || message.contains("暂时未响应") { return false }
+            return true
+        }
+        let ns = error as NSError
+        if let status = ns.userInfo["HTTPStatusCode"] as? Int {
+            return (400...599).contains(status)
+        }
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                 NSURLErrorNotConnectedToInternet, NSURLErrorDNSLookupFailed, NSURLErrorCannotFindHost,
+                 NSURLErrorDataNotAllowed, NSURLErrorCancelled:
+                return false
+            case NSURLErrorBadServerResponse:
+                return true
+            default:
+                return false
+            }
+        }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error {
+            return shouldReportResolveFailure(underlying)
+        }
+        return true
+    }
 }
 
 /// 看门狗计时：起点是 item 安装时刻；loadedTimeRanges 增长时把 lastActivity
@@ -130,10 +175,12 @@ enum FmPlaybackPolicy {
 struct FmWatchdogTracker {
     private(set) var lastActivity: ContinuousClock.Instant
     private(set) var lastLoadedSeconds: Double
+    let timeout: Duration
 
-    init(now: ContinuousClock.Instant, loadedSeconds: Double) {
+    init(now: ContinuousClock.Instant, loadedSeconds: Double, timeout: Duration = .seconds(15)) {
         self.lastActivity = now
         self.lastLoadedSeconds = loadedSeconds
+        self.timeout = timeout
     }
 
     @discardableResult
@@ -145,7 +192,7 @@ struct FmWatchdogTracker {
     }
 
     func isExpired(at now: ContinuousClock.Instant) -> Bool {
-        lastActivity.duration(to: now) >= FmPlaybackPolicy.watchdogDuration
+        lastActivity.duration(to: now) >= timeout
     }
 }
 
@@ -771,8 +818,9 @@ final class Player: ObservableObject {
                 guard !Task.isCancelled, self.selection == selected else { return }
                 let nsError = error as NSError
                 Self.logger.error("Playback preparation failed stage=prepare domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)")
-                if self.fmActive, let current = self.current {
-                    // 解析报错属于真失败，按网页规则上报。
+                if self.fmActive, let current = self.current,
+                   FmPlaybackPolicy.shouldReportResolveFailure(error) {
+                    // 只有解析报错/HTTP 4xx/5xx 才上报；超时/连不上不算坏歌。
                     let status = nsError.userInfo["HTTPStatusCode"] as? Int
                     let reason: String
                     if let status, (400...599).contains(status) { reason = "http_\(status)" } else { reason = "resolve_failed" }
@@ -915,11 +963,24 @@ final class Player: ObservableObject {
         } else {
             playbackMessage = ""
         }
-        startupTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(30))
-            guard !Task.isCancelled, let self, self.wantsPlayback, !self.startedPlaying else { return }
-            Self.logger.error("playback queue stage=startup-deadline seconds=30")
-            self.handleItemFailure(item, error: PlaybackError.unavailable("读取音频超时。"))
+        // 30 秒起播截止也遵守加载进度保护：loadedTimeRanges 每次增长都重置，
+        // 持续进来的慢流不会被硬截止杀掉。
+        startupTimeout = Task { [weak self, weak item] in
+            let initialLoaded = FmPlaybackPolicy.loadedSeconds(from: item?.loadedTimeRanges ?? [])
+            var tracker = FmWatchdogTracker(now: .now, loadedSeconds: initialLoaded,
+                                            timeout: FmPlaybackPolicy.startupTimeoutDuration)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, let item, self.engine?.currentItem === item,
+                      self.wantsPlayback, !self.startedPlaying else { return }
+                let now = ContinuousClock.now
+                let loaded = FmPlaybackPolicy.loadedSeconds(from: item.loadedTimeRanges)
+                tracker.recordLoaded(loaded, at: now)
+                guard tracker.isExpired(at: now) else { continue }
+                Self.logger.error("playback queue stage=startup-deadline seconds=30")
+                self.handleItemFailure(item, error: PlaybackError.unavailable("读取音频超时。"))
+                return
+            }
         }
     }
 

@@ -139,15 +139,20 @@ enum PlaybackResolver {
                 logger.info("direct op.wiki ready task=\(task.id, privacy: .private) url_host=\(url.host() ?? "-", privacy: .public) url_path=\(url.path(), privacy: .public)")
                 return PreparedPlayback(task: task, audioURL: url)
             }
-            if task.status == "failed" { break }
+            if task.status == "failed" {
+                logger.error("direct op.wiki task failed task=\(task.id, privacy: .private)")
+                throw PlaybackError.unavailable("无法播放当前歌曲")
+            }
             try await Task.sleep(for: .milliseconds(350))
             let (pollData, pollResponse) = try await URLSession.shared.data(
                 for: URLRequest(url: base.appendingPathComponent("api/v1/playbacks/\(task.id)"), timeoutInterval: 8))
-            guard (pollResponse as? HTTPURLResponse)?.statusCode == 200 else { break }
+            guard (pollResponse as? HTTPURLResponse)?.statusCode == 200 else {
+                throw URLError(.badServerResponse)
+            }
             task = try JSONDecoder().decode(PlaybackStatusResponse.self, from: pollData).task
         }
-        logger.error("direct op.wiki timeout/failed task=\(task.id, privacy: .private) state=\(task.status, privacy: .public)")
-        throw PlaybackError.unavailable("无法播放当前歌曲")
+        logger.error("direct op.wiki timeout task=\(task.id, privacy: .private) state=\(task.status, privacy: .public)")
+        throw URLError(.timedOut)
     }
 
     /// App.vue:330-380 `waitForReady`: `failed` is final; otherwise long-poll
