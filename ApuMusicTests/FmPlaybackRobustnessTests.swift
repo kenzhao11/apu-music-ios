@@ -82,6 +82,32 @@ final class FmPlaybackRobustnessTests: XCTestCase {
         XCTAssertTrue(FmPlaybackPolicy.shouldReportResolveFailure(http503))
     }
 
+    // 审核二轮回归：后端 timeout/temporary 任务不能被抹成普通解析失败。
+    func testBackendRetryableTaskKeepsTimeoutSemantics() throws {
+        func task(_ json: String) throws -> PlaybackTask {
+            try JSONDecoder().decode(PlaybackStatusResponse.self, from: Data(json.utf8)).task
+        }
+        let cases = [
+            #"{"id":"t1","status":"failed","timeout":true}"#,
+            #"{"id":"t2","status":"failed","availability_status":"temporary"}"#,
+            #"{"id":"t3","status":"retryable"}"#,
+        ]
+        for json in cases {
+            let error = PlaybackResolver.directFallbackFailure(for: try task(json))
+            XCTAssertNotNil(error, json)
+            XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(error!), json)
+        }
+        let definite = try task(#"{"id":"t4","status":"failed","error_code":"unplayable"}"#)
+        XCTAssertNil(PlaybackResolver.directFallbackFailure(for: definite))
+        XCTAssertTrue(FmPlaybackPolicy.shouldReportResolveFailure(PlaybackError.unavailable("无法播放当前歌曲")))
+    }
+
+    // 审核二轮回归：服务端 4xx/5xx 里 timeout=true 的响应不能被当坏歌上报。
+    func testTransientNetworkResolveMessageIsNotReported() {
+        XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(
+            PlaybackError.unavailable("网络连接不稳定，请稍后重试。")))
+    }
+
     // 审核回归：30 秒起播硬截止也必须被 loadedTimeRanges 的增长重置。
     func testStartupDeadlineResetsWhenLoadedRangesKeepGrowing() {
         let t0 = ContinuousClock.now
