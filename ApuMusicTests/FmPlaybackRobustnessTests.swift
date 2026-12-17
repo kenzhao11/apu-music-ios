@@ -58,4 +58,40 @@ final class FmPlaybackRobustnessTests: XCTestCase {
         let timeout = PlaybackError.unavailable("读取音频超时。")
         XCTAssertFalse(FmPlaybackPolicy.shouldReportItemFailure(timeout))
     }
+
+    // 审核回归：明确音频解码错误必须上报，不能因默认分支被过滤。
+    func testDecodeErrorsAreReportedAsRealAudioFailures() {
+        XCTAssertTrue(FmPlaybackPolicy.shouldReportItemFailure(URLError(.cannotDecodeContentData)))
+        let decodeFailed = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.decodeFailed.rawValue)
+        XCTAssertTrue(FmPlaybackPolicy.shouldReportItemFailure(decodeFailed))
+        let badFormat = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.fileFormatNotRecognized.rawValue)
+        XCTAssertTrue(FmPlaybackPolicy.shouldReportItemFailure(badFormat))
+        let unknownMedia = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.unknown.rawValue)
+        XCTAssertFalse(FmPlaybackPolicy.shouldReportItemFailure(unknownMedia), "not every AVFoundation error is a bad track")
+    }
+
+    // 审核回归：解析超时/临时未响应不报 fm/fail；解析失败和 HTTP 4xx/5xx 才报。
+    func testResolveFailureClassificationSkipsTimeoutsReportsRealErrors() {
+        XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(URLError(.timedOut)))
+        XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(URLError(.cannotConnectToHost)))
+        XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(PlaybackError.unavailable("读取音频超时。")))
+        XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(PlaybackError.unavailable("当前音源暂时未响应")))
+        XCTAssertTrue(FmPlaybackPolicy.shouldReportResolveFailure(PlaybackError.unavailable("无法播放当前歌曲")))
+        XCTAssertTrue(FmPlaybackPolicy.shouldReportResolveFailure(PlaybackError.unplayable("这首歌暂时无法播放。")))
+        let http503 = NSError(domain: "ApuMusicTest", code: 1, userInfo: ["HTTPStatusCode": 503])
+        XCTAssertTrue(FmPlaybackPolicy.shouldReportResolveFailure(http503))
+    }
+
+    // 审核回归：30 秒起播硬截止也必须被 loadedTimeRanges 的增长重置。
+    func testStartupDeadlineResetsWhenLoadedRangesKeepGrowing() {
+        let t0 = ContinuousClock.now
+        var tracker = FmWatchdogTracker(now: t0, loadedSeconds: 0, timeout: FmPlaybackPolicy.startupTimeoutDuration)
+        XCTAssertEqual(FmPlaybackPolicy.startupTimeoutDuration, .seconds(30))
+        XCTAssertFalse(tracker.isExpired(at: t0.advanced(by: .seconds(29.9))))
+        XCTAssertTrue(tracker.recordLoaded(5, at: t0.advanced(by: .seconds(10))))
+        XCTAssertTrue(tracker.recordLoaded(12, at: t0.advanced(by: .seconds(20))))
+        XCTAssertTrue(tracker.recordLoaded(20, at: t0.advanced(by: .seconds(25))))
+        XCTAssertFalse(tracker.isExpired(at: t0.advanced(by: .seconds(54.9))), "30s fixed deadline must not kill a buffering track")
+        XCTAssertTrue(tracker.isExpired(at: t0.advanced(by: .seconds(55))))
+    }
 }
