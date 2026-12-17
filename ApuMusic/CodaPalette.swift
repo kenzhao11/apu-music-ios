@@ -128,8 +128,9 @@ enum CoverColorExtractor {
             centers.append(candidate)
         }
 
+        let actualK = centers.count
         for _ in 0..<10 {
-            var clusters = Array(repeating: Cluster(sum: CoverRGB(r: 0, g: 0, b: 0), count: 0), count: k)
+            var clusters = Array(repeating: Cluster(sum: CoverRGB(r: 0, g: 0, b: 0), count: 0), count: actualK)
             for sample in samples {
                 let nearest = nearestCenter(to: sample, centers: centers)
                 clusters[nearest].sum.r += sample.r
@@ -137,14 +138,14 @@ enum CoverColorExtractor {
                 clusters[nearest].sum.b += sample.b
                 clusters[nearest].count += 1
             }
-            let next = (0..<k).map { index -> CoverRGB in
+            let next = (0..<actualK).map { index -> CoverRGB in
                 clusters[index].count > 0 ? clusters[index].mean : centers[index]
             }
             if next == centers { break }
             centers = next
         }
 
-        var clusters = Array(repeating: Cluster(sum: CoverRGB(r: 0, g: 0, b: 0), count: 0), count: k)
+        var clusters = Array(repeating: Cluster(sum: CoverRGB(r: 0, g: 0, b: 0), count: 0), count: actualK)
         for sample in samples {
             let nearest = nearestCenter(to: sample, centers: centers)
             clusters[nearest].sum.r += sample.r
