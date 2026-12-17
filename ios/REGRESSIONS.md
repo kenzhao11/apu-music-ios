@@ -1,6 +1,6 @@
 # iOS 已修复问题
 
-## build24 返修：Coda 三项重做（分支 `feat/coda-effects`，提交至 `b47ebb1`，待审核/合 main 后升 build24）
+## build24 返修：Coda 三项重做（分支 `feat/coda-effects`，审核通过，已合 main 并升 build24）
 - 真机 build23 验收失败（背景纯黑、歌词卡旧 fallback 色、无逐字填充）；按 Ken 2026-12-17 定稿重做，不复制 Coda 源码：
   - 播放页流动背景：`CodaMetalBackground.swift` 用 `CAMetalLayer + CADisplayLink`（首选 30fps，渲染缩放≤2x）绘制封面纹理；`CodaBackgroundTextureCache` 后台把封面缩到长边 320px、CIGaussianBlur σ=14 并按 URL LRU 缓存 16 条；shader 绘制铺满慢旋底图 + 2 层反向旋转/偏移/羽化封面 + 中心放大封面及正弦褶皱/摇摆；saturation=1.6、brightness=0.73、max=0.7、底部/四角压暗、抖动噪点、旧/新纹理 shader 0.8s 交叉淡化；暂停/切后台/减弱动态停帧静止；sheet 加 `.presentationBackground(.clear)` 并使用 `in.position` 抖动、消除 `gl_FragCoord` 辅助函数编译错误、首帧日志需在真实尺寸（≥2pt）时打。
   - 横屏封面流：`CodaCoverFlow.swift` 新 `CodaCoverFlowSpec`（中心边=min(屏高×0.66,屏宽×0.46)、中心高46%、侧封66°/0.9、首侧距0.62边+每张+0.25边、m34=-0.24/边长、两侧按距离暗16%+5%/张封顶60%、倒影42%、0.42边长换页+惯性临界阻尼；每次跨索引 `UISelectionFeedbackGenerator`；中间显示标题/副标题、横屏 statusBarHidden）；原 `CodaCoverFlowMetrics/Tracker` 保留供既有断言不改。资料库/歌单/本地歌单仍按横屏 switch 到 `CodaCoverFlowView`，日志 `coverflow appear items=3 size=750x221`。
@@ -8,7 +8,8 @@
   - 调色/版本/日志：修复 `CoverColorExtractor` 实际 `centers.count < k` 时 `centers[index]` 越界崩溃（如 98% 单色+2% 杂色旧测；改 actualK 聚类，旧断言未改），CodaPalette 实测 4 色 `#0=rgba(.094,.651,.612) ...`；`AppVersion` 在音频设置页底部显示 `版本 0.1.0 (build N)`（取 Bundle，合 main 后 N=24）；`CodaLog` subsystem ApuMusic category coda .notice 记录纹理准备/完成/失败、metal setup/first frame、ambient/coverflow appear、调色结果与当前歌词 mode/glyphs/normalizedWords。
 - 测试：新增 `ApuMusicTests/CodaBuild24Tests.swift` 7 条（新封面流参数/drag、背景参数+blur 320/14、真实 Metal shader pipeline、逐字/行级等分曲线、歌词样式/软遮罩、真实图 k-means 色与版本格式）；`MusicSmokeTests.swift` 新增 4 条模拟器复现（播放页两帧采样流动+彩色、全屏歌词擦到约半行、横屏封面流 title、设置版本号），截图名 `build24播放页背景-1/2`、`build24全屏歌词`、`build24横屏资料库封面流`、`build24设置版本号` 已加入 `validate_screenshots.py` 必填。既有 CodaEffectsTests 及全部旧断言未删未改。
 - CI：红测 run `50062163667`（`667ff7c`）失败：新背景/版本断言红、旧 palette 单色测试崩溃；修复 palette/Shader/测试隔离后 run `50089747943` 全绿 138 项（127 单元 + 11 UI）；最终 run **`50094424011`（`b47ebb1`）全绿：127 单元 + 11 UI = 138 项 0 失败 0 跳过，截图导出/必填校验成功，Release 打包成功**；截图核对：播放页彩色封面背景两帧，歌词全屏行级 LRC 前半行亮/中字渐变/后半行暗，横屏资料库封面流（标题“喜欢的歌曲 0 首歌曲”与侧封/倒影）。期间 runner 15 分钟未分配给取消的 run 已重跑，非代码失败。
-- 未验证/边界：本机 Windows 无 Xcode，未跑真机；频谱驱动背景第二步（6段频带+鼓点）未接，现有 ApuAudioTap 只做 EQ/压缩不输出频谱回调。版本截图在合 main 前显示 build23，代码取 Bundle 实际值，合 main 后将 project.yml 三处改为 24 并以 `ios-package-only.yml` 出 `ApuMusic-0.1.0-build24-unsigned.ipa`。
+- 审核/合并/交付：审核开发复审通过（`da7b135d`，通过可合并 main 并升 build24 打 unsigned IPA）；合并提交 `00a8e3c`，build 号提交 `e85f6a9`（`project.yml` 三处 `CFBundleVersion`/`CURRENT_PROJECT_VERSION` = 24），`origin/main` 已推送。main push CI run **`50100267755`**（`e85f6a9`）**success**：127 单元测试 0 失败 0 跳过（push 事件按规则不跑 UI/截图/IPA）。`ios-package-only.yml` run **`50100354135`**（`e85f6a9`）**success**：`ApuMusic-0.1.0-build24-unsigned.ipa` 3,397,740 字节，SHA-256 `1ed3000785c68823916c1bf5f1c22f4cc58357bfdee8ff9ae519107d6d4832f4`；zip CRC 通过、无 `_CodeSignature`，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / build24、`UIRequiresFullScreen=true`、方向 Portrait/Left/Right；已放 `C:\Users\kenzh\Desktop\ApuMusic-0.1.0-build24-unsigned.ipa`。
+- 未验证/边界：本机 Windows 无 Xcode，未跑真机；真机安装 build24 后的背景流动/歌词逐字擦亮/横屏封面流手感待 Ken 验收；频谱驱动背景第二步（6段频带+鼓点）未接，现有 ApuAudioTap 只做 EQ/压缩不输出频谱回调。
 
 ## feat/coda-effects：横屏封面流 + 封面取色背景 + 逐字歌词（build23，已合 main 并出 unsigned 包）
 - 范围：仅新增三项功能，不新增专辑详情页/专辑入口（Ken 确认本次不做专辑）；TARGETED_DEVICE_FAMILY 保持 1；仅 `project.yml`/`Info.plist` 增加 Portrait、LandscapeLeft、LandscapeRight（无倒置），启动页与 UIRequiresFullScreen 原样。
