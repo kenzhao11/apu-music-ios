@@ -250,7 +250,7 @@ struct CodaKaraokeGlyphView: View {
                 }
                 .allowsHitTesting(false)
             }
-            .offset(y: -1.2 * filled)
+            .offset(y: CGFloat(-1.2 * filled))
             .fixedSize()
     }
 }
