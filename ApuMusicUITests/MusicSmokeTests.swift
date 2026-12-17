@@ -260,8 +260,15 @@ final class MusicSmokeTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
         let found = coverFlow.waitForExistence(timeout: 8)
-        Thread.sleep(forTimeInterval: 0.8)
-        attach(app.screenshot(), name: "build24横屏资料库封面流")
+        if found {
+            let caption = app.staticTexts["封面流标题"]
+            XCTAssertTrue(caption.waitForExistence(timeout: 5), "封面流应显示中间封面标题")
+            XCTAssertEqual(caption.label, "喜欢的歌曲")
+            Thread.sleep(forTimeInterval: 0.8)
+            attach(XCUIScreen.main.screenshot(), name: "build24横屏资料库封面流")
+        } else {
+            attach(XCUIScreen.main.screenshot(), name: "build24横屏资料库封面流")
+        }
         XCTAssertTrue(found, "横屏资料库应切换到 CodaCoverFlow")
     }
 

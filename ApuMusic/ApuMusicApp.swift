@@ -1700,7 +1700,12 @@ struct LyricsPreview: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(backgroundColor)
+        .background {
+            ZStack {
+                backgroundColor
+                Color.black.opacity(0.38)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
         .accessibilityIdentifier("歌词预览")
@@ -1715,7 +1720,10 @@ struct LyricsScreen: View {
 
     var body: some View {
         ZStack {
-            Color(uiColor: backgroundColor).ignoresSafeArea().accessibilityIdentifier("全屏歌词")
+            Color.black.opacity(0.38)
+                .background(Color(uiColor: backgroundColor))
+                .ignoresSafeArea()
+                .accessibilityIdentifier("全屏歌词")
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button { onClose() } label: {

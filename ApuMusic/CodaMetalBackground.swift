@@ -457,7 +457,7 @@ final class CodaMetalBackgroundView: UIView {
     }
 
     private func renderFrame() {
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        guard bounds.width >= 2, bounds.height >= 2 else { return }
         guard let commandQueue, let pipeline else { return }
         guard let drawable = metalLayer.nextDrawable() else { return }
         let width = Float(drawable.texture.width)
