@@ -1,9 +1,53 @@
+import Combine
 import CoreImage
 import Metal
 import MetalKit
 import QuartzCore
 import SwiftUI
 import UIKit
+
+final class CodaBackgroundTimelineProxy: NSObject {
+    weak var owner: CodaBackgroundTimeline?
+    @objc func tick(_ link: CADisplayLink) {
+        owner?.tick(link)
+    }
+}
+
+final class CodaBackgroundTimeline: NSObject, ObservableObject {
+    private(set) var elapsed: CFTimeInterval = 0
+    private var lastTimestamp: CFTimeInterval?
+    private var displayLink: CADisplayLink?
+    private var linkProxy: CodaBackgroundTimelineProxy?
+
+    func setRunning(_ running: Bool) {
+        if running {
+            if displayLink == nil {
+                let proxy = CodaBackgroundTimelineProxy()
+                proxy.owner = self
+                linkProxy = proxy
+                let link = CADisplayLink(target: proxy, selector: #selector(CodaBackgroundTimelineProxy.tick(_:)))
+                link.add(to: .main, forMode: .common)
+                displayLink = link
+            }
+            lastTimestamp = nil
+        } else {
+            displayLink?.invalidate()
+            displayLink = nil
+            linkProxy = nil
+            lastTimestamp = nil
+        }
+    }
+
+    fileprivate func tick(_ link: CADisplayLink) {
+        if let lastTimestamp {
+            let delta = link.timestamp - lastTimestamp
+            if delta > 0, delta < 0.2 { elapsed += delta }
+        }
+        lastTimestamp = link.timestamp
+    }
+
+    deinit { displayLink?.invalidate() }
+}
 
 enum CodaBackgroundSettings {
     static let maxTextureSide: CGFloat = 320
@@ -281,6 +325,7 @@ final class CodaMetalBackgroundView: UIView {
     private var displayLink: CADisplayLink?
     private var linkProxy: CodaBackgroundDisplayLinkProxy?
     private var accumulatedTime: CFTimeInterval = 0
+    var timeline: CodaBackgroundTimeline?
     private var lastTimestamp: CFTimeInterval?
     private var isRunning = false
     private var requestedKey: String?
@@ -438,11 +483,11 @@ final class CodaMetalBackgroundView: UIView {
             lastTimestamp = nil
             return
         }
-        if let lastTimestamp {
+        if let timeline {
+            accumulatedTime = timeline.elapsed
+        } else if let lastTimestamp {
             let delta = link.timestamp - lastTimestamp
-            if delta > 0, delta < 0.2 {
-                accumulatedTime += delta
-            }
+            if delta > 0, delta < 0.2 { accumulatedTime += delta }
         }
         lastTimestamp = link.timestamp
         renderFrame()
@@ -475,9 +520,10 @@ final class CodaMetalBackgroundView: UIView {
                 self.transitionStart = nil
             }
         }
+        let animationTime = timeline?.elapsed ?? accumulatedTime
         var uniforms = CodaMetalUniforms(
             resolution: SIMD4<Float>(width, height, 1 / width, 1 / height),
-            params: SIMD4<Float>(Float(accumulatedTime), width / height, mixAmount, hasPrevious),
+            params: SIMD4<Float>(Float(animationTime), width / height, mixAmount, hasPrevious),
             params2: SIMD4<Float>(currentTexture == nil ? 0 : 1,
                                   Float(CodaBackgroundSettings.saturation),
                                   Float(CodaBackgroundSettings.brightness),
@@ -563,15 +609,18 @@ struct CodaMetalBackgroundRepresentable: UIViewRepresentable {
     var artworkURL: URL?
     var fallbackURL: URL?
     var isRunning: Bool
+    var timeline: CodaBackgroundTimeline? = nil
 
     func makeUIView(context: Context) -> CodaMetalBackgroundView {
         let view = CodaMetalBackgroundView(frame: .zero)
+        view.timeline = timeline
         view.setArtwork(url: artworkURL, fallbackURL: fallbackURL)
         view.setRunning(isRunning)
         return view
     }
 
     func updateUIView(_ uiView: CodaMetalBackgroundView, context: Context) {
+        uiView.timeline = timeline
         uiView.setArtwork(url: artworkURL, fallbackURL: fallbackURL)
         uiView.setRunning(isRunning)
     }

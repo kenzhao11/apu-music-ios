@@ -96,6 +96,13 @@ struct MusicShell: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { logOrientationSize(proxy.size) }
+                    .onChange(of: proxy.size) { size in logOrientationSize(size) }
+            }
+        }
         .overlay(alignment: .bottom) {
             if !player.availabilityNotice.isEmpty {
                 Text(player.availabilityNotice).font(.system(size: 13, weight: .medium))
@@ -136,6 +143,10 @@ struct MusicShell: View {
             // 从后台回来不重新触发——.task 不随前后台切换重跑）。
             await player.startFmFromColdStart()
         }
+    }
+
+    private func logOrientationSize(_ size: CGSize) {
+        CodaLog.logger.notice("orientation \(size.width, privacy: .public) x \(size.height, privacy: .public)")
     }
 
     private var progressFraction: CGFloat {
@@ -1233,6 +1244,7 @@ struct NowPlayingScreen: View {
     @EnvironmentObject private var favorites: FavoriteLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var showingFullLyrics = false
+    @StateObject private var backgroundTimeline = CodaBackgroundTimeline()
     @State private var palette = CoverPalette.fallback(.darkGray)
     @State private var showingQueue = false
     @State private var coverOffset: CGFloat = 0
@@ -1260,7 +1272,8 @@ struct NowPlayingScreen: View {
                 CodaAmbientBackground(
                     artworkURL: player.current?.artworkURL(tier: "large"),
                     fallbackURL: player.current?.artworkURL(tier: "medium"),
-                    isPlaying: player.isPlaying
+                    isPlaying: player.isPlaying,
+                    timeline: backgroundTimeline
                 )
                 VStack(spacing: 0) {
                     playerHeader
@@ -1276,7 +1289,7 @@ struct NowPlayingScreen: View {
         .onPreferenceChange(PlayerExclusionFramesKey.self) { exclusionFrames = $0 }
         .simultaneousGesture(pageSwipe)
         .fullScreenCover(isPresented: $showingFullLyrics) {
-            LyricsScreen(lyrics: player.lyrics, backgroundColor: palette.primary) {
+            LyricsScreen(lyrics: player.lyrics, backgroundColor: palette.primary, timeline: backgroundTimeline) {
                 showingFullLyrics = false
             }
             .environmentObject(player)
@@ -1695,10 +1708,10 @@ struct LyricsPreview: View {
     var backgroundColor: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .center, spacing: 7) {
             PlayingLyrics(lyrics: lyrics, height: 120)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(16)
         .background {
             ZStack {
@@ -1715,13 +1728,17 @@ struct LyricsPreview: View {
 struct LyricsScreen: View {
     @ObservedObject var lyrics: PlaybackLyrics
     var backgroundColor: UIColor
+    var timeline: CodaBackgroundTimeline? = nil
     var onClose: () -> Void
     @EnvironmentObject private var player: Player
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.38)
-                .background(Color(uiColor: backgroundColor))
+            CodaAmbientBackground(artworkURL: player.current?.artworkURL(tier: "large"),
+                                  fallbackURL: player.current?.artworkURL(tier: "medium"),
+                                  isPlaying: player.isPlaying,
+                                  timeline: timeline)
+            Color.black.opacity(0.16)
                 .ignoresSafeArea()
                 .accessibilityIdentifier("全屏歌词")
             VStack(spacing: 0) {
