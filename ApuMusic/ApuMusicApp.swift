@@ -122,7 +122,16 @@ struct MusicShell: View {
         // the shell would rebuild every tab on each progress update.
         .background(DownloadAlerts())
         .task {
-            if ProcessInfo.processInfo.arguments.contains("-ui-testing") { player.volume = 0 }
+            let isUITesting = ProcessInfo.processInfo.arguments.contains("-ui-testing")
+                || ProcessInfo.processInfo.environment["UITEST_MODE"] == "1"
+            if isUITesting { player.volume = 0 }
+            // Unit test hosts link XCTest and must not issue live FM playback
+            // requests while a test swaps the playback session for its stub.
+            let isUnitTestHost = !isUITesting && (
+                NSClassFromString("XCTestCase") != nil
+                || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            )
+            guard !isUnitTestHost else { return }
             // build21: 冷启动自动开播 FM（只跑这一次；已有当前曲不打断，
             // 从后台回来不重新触发——.task 不随前后台切换重跑）。
             await player.startFmFromColdStart()

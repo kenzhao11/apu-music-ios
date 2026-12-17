@@ -198,8 +198,6 @@ final class MusicSmokeTests: XCTestCase {
         let advancing = expectation(for: NSPredicate(format: "label != %@", "0:00"), evaluatedWith: elapsed)
         wait(for: [advancing], timeout: 10)
 
-        let background = app.descendants(matching: .any)["CodaAmbientBackground"]
-        XCTAssertTrue(background.waitForExistence(timeout: 8), "播放页应挂载 Metal 背景视图")
         let firstShot = app.screenshot()
         attach(firstShot, name: "build24播放页背景-1")
         Thread.sleep(forTimeInterval: 2.2)

@@ -146,6 +146,8 @@ private enum CodaMetalShader {
         float4 params2;
     };
 
+    constant float2 kCodaZero = float2(0.0, 0.0);
+
     vertex CodaVOut codaVertex(uint vid [[vertex_id]]) {
         float2 positions[3] = { float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0) };
         float2 p = positions[vid];
@@ -166,68 +168,70 @@ private enum CodaMetalShader {
         return smoothstep(0.0, width, edge);
     }
 
-    float3 codaSampleScene(texture2d<float> tex, float2 uv, float t, float aspect,
+    float3 codaSampleScene(texture2d<float, access::sample> tex, float2 uv, float t, float aspect,
                            float saturation, float brightness, float maxBrightness) {
-        constexpr sampler s(address::clamp_to_edge, filter::linear);
+        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
         float2 p = uv - 0.5;
-        p.x *= aspect;
+        p.x = p.x * aspect;
         p = codaRotate(p, sin(t * 0.18) * 0.025);
         float2 fold = float2(
             sin(p.y * 4.2 + t * 0.55) + 0.5 * sin((p.x + p.y) * 2.4 - t * 0.37),
             cos(p.x * 3.8 - t * 0.47) + 0.5 * cos((p.x - p.y) * 3.1 + t * 0.29)
         );
-        p += fold * 0.045;
+        p = p + fold * 0.045;
 
         float longSide = max(aspect, 1.0);
         float shortSide = min(aspect, 1.0);
 
         float2 q1 = codaRotate(p, t * 0.045);
         float2 uv1 = q1 / (longSide * 1.16) + 0.5;
-        float3 col = tex.sample(s, clamp(uv1, 0.001, 0.999)).rgb;
+        float3 col = tex.sample(s, clamp(uv1, float2(0.001), float2(0.999))).rgb;
 
         float2 q2 = codaRotate(p, -t * 0.062);
-        q2 += float2(0.08 * sin(t * 0.31 + 0.8), 0.06 * cos(t * 0.27 + 0.2));
+        q2 = q2 + float2(0.08 * sin(t * 0.31 + 0.8), 0.06 * cos(t * 0.27 + 0.2));
         float2 uv2 = q2 / (longSide * 0.94) + 0.5;
-        float3 layer2 = tex.sample(s, clamp(uv2, 0.0, 1.0)).rgb;
-        col = mix(col, layer2, 0.58 * codaFeather(uv2, 0.16));
+        float3 layer2 = tex.sample(s, clamp(uv2, kCodaZero, float2(1.0))).rgb;
+        float amount2 = 0.58 * codaFeather(uv2, 0.16);
+        col = mix(col, layer2, amount2);
 
         float2 q3 = codaRotate(p, t * 0.075 + 1.7);
-        q3 += float2(0.07 * cos(t * 0.23 + 0.5), 0.09 * sin(t * 0.29 + 1.4));
+        q3 = q3 + float2(0.07 * cos(t * 0.23 + 0.5), 0.09 * sin(t * 0.29 + 1.4));
         float2 uv3 = q3 / (longSide * 0.78) + 0.5;
-        float3 layer3 = tex.sample(s, clamp(uv3, 0.0, 1.0)).rgb;
-        col = mix(col, layer3, 0.50 * codaFeather(uv3, 0.18));
+        float3 layer3 = tex.sample(s, clamp(uv3, kCodaZero, float2(1.0))).rgb;
+        float amount3 = 0.50 * codaFeather(uv3, 0.18);
+        col = mix(col, layer3, amount3);
 
         float2 q4 = codaRotate(
             p - float2(0.035 * sin(t * 0.21), 0.03 * cos(t * 0.19)),
             0.055 * sin(t * 0.17) + 0.06
         );
-        q4 += float2(0.018 * sin(t * 0.24 + 0.4), 0.025 * sin(t * 0.19));
+        q4 = q4 + float2(0.018 * sin(t * 0.24 + 0.4), 0.025 * sin(t * 0.19));
         float2 uv4 = q4 / (shortSide * 0.68) + 0.5;
-        float3 center = tex.sample(s, clamp(uv4, 0.0, 1.0)).rgb;
-        col = mix(col, center, 0.88 * codaFeather(uv4, 0.22));
+        float3 centerColor = tex.sample(s, clamp(uv4, kCodaZero, float2(1.0))).rgb;
+        float amount4 = 0.88 * codaFeather(uv4, 0.22);
+        col = mix(col, centerColor, amount4);
 
         float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
         col = mix(float3(luma), col, saturation);
-        col *= brightness;
+        col = col * brightness;
         col = min(col, float3(maxBrightness));
 
         float bottom = smoothstep(0.28, 1.08, uv.y);
-        col *= mix(1.0, 0.46, bottom);
+        col = col * mix(1.0, 0.46, bottom);
         float2 v = (uv - 0.5) * float2(aspect, 1.0);
         float vig = 1.0 - smoothstep(0.35, 0.98, length(v) * 0.82);
-        col *= mix(0.48, 1.0, vig);
+        col = col * mix(0.48, 1.0, vig);
 
-        float noise = fract(sin(dot(gl_FragCoord.xy + float2(t * 17.0, t * 9.0),
-                                    float2(12.9898, 78.233))) * 43758.5453);
-        col += (noise - 0.5) / 255.0 * 1.4;
-        return clamp(col, 0.0, 1.0);
+        float dither = fract(sin(dot(gl_FragCoord.xy + float2(t * 17.0, t * 9.0),
+                                   float2(12.9898, 78.233))) * 43758.5453);
+        col = col + float3((dither - 0.5) / 255.0 * 1.4);
+        return clamp(col, float3(0.0), float3(1.0));
     }
 
     fragment float4 codaFragment(CodaVOut in [[stage_in]],
-                                 texture2d<float> currentTex [[texture(0)]],
-                                 texture2d<float> previousTex [[texture(1)]],
+                                 texture2d<float, access::sample> currentTex [[texture(0)]],
+                                 texture2d<float, access::sample> previousTex [[texture(1)]],
                                  constant CodaUniforms &u [[buffer(0)]]) {
-        constexpr sampler s(address::clamp_to_edge, filter::linear);
         float t = u.params.x;
         float aspect = u.params.y;
         float mixAmount = u.params.z;
@@ -247,9 +251,11 @@ private enum CodaMetalShader {
         } else {
             float wave = 0.5 + 0.5 * sin((in.uv.x * 2.8 + in.uv.y * 1.7) + t * 0.25);
             col = mix(float3(0.14, 0.07, 0.22), float3(0.42, 0.12, 0.38), wave);
-            col *= (0.86 + 0.10 * sin(in.uv.y * 3.0 - t * 0.2));
+            float stripe = 0.86 + 0.10 * sin(in.uv.y * 3.0 - t * 0.2);
+            col = col * stripe;
             col = min(col * brightness, float3(maxBrightness));
-            col *= mix(1.0, 0.60, smoothstep(0.35, 0.9, length(in.uv - 0.5)));
+            float falloff = smoothstep(0.35, 0.9, length(in.uv - 0.5));
+            col = col * mix(1.0, 0.60, falloff);
         }
         return float4(col, 1.0);
     }
@@ -291,27 +297,22 @@ final class CodaMetalBackgroundView: UIView {
         let metalDevice = MTLCreateSystemDefaultDevice()
         device = metalDevice
         commandQueue = metalDevice?.makeCommandQueue()
-        if let metalDevice,
-           let library = try? metalDevice.makeLibrary(source: CodaMetalShader.source, options: nil),
-           let vertex = library.makeFunction(name: "codaVertex"),
-           let fragment = library.makeFunction(name: "codaFragment") {
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = vertex
-            descriptor.fragmentFunction = fragment
-            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            pipeline = try? metalDevice.makeRenderPipelineState(descriptor: descriptor)
+        var builtPipeline: MTLRenderPipelineState?
+        if let metalDevice {
+            do {
+                builtPipeline = try CodaMetalBackgroundView.makeRenderPipeline(device: metalDevice)
+                CodaLog.logger.notice("metal setup ready device=\(metalDevice.name, privacy: .public)")
+            } catch {
+                CodaLog.logger.notice("metal setup failed reason=\(String(reflecting: error), privacy: .public)")
+            }
         } else {
-            pipeline = nil
+            CodaLog.logger.notice("metal setup failed reason=no-metal-device")
         }
+        pipeline = builtPipeline
         placeholderTexture = CodaMetalBackgroundView.makePlaceholderTexture(device: metalDevice)
         super.init(frame: frame)
         backgroundColor = .black
         setupLayer()
-        if pipeline == nil {
-            CodaLog.logger.notice("metal setup failed reason=shader-or-pipeline")
-        } else {
-            CodaLog.logger.notice("metal setup ready device=\(metalDevice?.name ?? "nil", privacy: .public)")
-        }
     }
 
     required init?(coder: NSCoder) {
@@ -501,6 +502,20 @@ final class CodaMetalBackgroundView: UIView {
             didLogFirstFrame = true
             CodaLog.logger.notice("metal first frame size=\(width, privacy: .public)x\(height, privacy: .public) animated=\(self.isRunning, privacy: .public)")
         }
+    }
+
+    static func makeRenderPipeline(device: MTLDevice) throws -> MTLRenderPipelineState {
+        let library = try device.makeLibrary(source: CodaMetalShader.source, options: nil)
+        guard let vertex = library.makeFunction(name: "codaVertex"),
+              let fragment = library.makeFunction(name: "codaFragment") else {
+            throw NSError(domain: "CodaMetal", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "shader functions unavailable"])
+        }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = vertex
+        descriptor.fragmentFunction = fragment
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        return try device.makeRenderPipelineState(descriptor: descriptor)
     }
 
     private static func makePlaceholderTexture(device: MTLDevice?) -> MTLTexture? {

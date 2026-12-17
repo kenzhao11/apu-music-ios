@@ -190,8 +190,14 @@ class Handler(BaseHTTPRequestHandler):
         if route.endswith("/loudness"):
             return self.send_json({"available": False})
         if route.startswith("/api/v1/lyrics"):
-            plain = "\n".join("".join(word[2] for word in line["words"]) for line in LYRIC_LINES)
-            return self.send_json({"available": True, "plain": plain, "words": LYRIC_LINES})
+            # Matches the live /api/v1/lyrics shape for ordinary songs:
+            # plain timed LRC is present while per-word words are empty.
+            plain = "\n".join([
+                "[00:00.00]逐字填充示例真清楚啊",
+                "[01:40.00]第二行也看得到歌词",
+                "[03:20.00]最后一行覆盖整首歌",
+            ])
+            return self.send_json({"available": True, "plain": plain, "words": []})
         if route == "/api/v1/fm/pool":
             return self.send_json({"tracks": FM_POOL})
         if route.startswith("/api/v1/playbacks/") and route.endswith("/audio"):

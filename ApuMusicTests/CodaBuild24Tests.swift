@@ -1,4 +1,5 @@
 import CoreGraphics
+import Metal
 import UIKit
 import XCTest
 @testable import ApuMusic
@@ -40,6 +41,12 @@ final class CodaBuild24Tests: XCTestCase {
         XCTAssertEqual(tracker.nearestIndex(base: 0, translation: -30, spacing: step), 0)
         XCTAssertEqual(tracker.nearestIndex(base: 0, translation: -50, spacing: step), 1)
         XCTAssertEqual(tracker.nearestIndex(base: 4, translation: -500, spacing: step), 4)
+    }
+
+    func testBuild24BackgroundMetalShaderBuildsPipeline() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "Metal simulator device must be available")
+        let pipeline = try CodaMetalBackgroundView.makeRenderPipeline(device: device)
+        XCTAssertNotNil(pipeline)
     }
 
     func testBuild24BackgroundSettingsAndBlurBuilder() {
