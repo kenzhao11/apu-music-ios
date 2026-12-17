@@ -1,5 +1,12 @@
 # iOS 已修复问题
 
+## feat/coda-effects：横屏封面流 + 封面取色背景 + 逐字歌词（build22 基底，待审核/未打包）
+- 范围：仅新增三项功能，不新增专辑详情页/专辑入口（Ken 确认本次不做专辑）；TARGETED_DEVICE_FAMILY 保持 1；仅 `project.yml`/`Info.plist` 增加 Portrait、LandscapeLeft、LandscapeRight（无倒置），启动页与 UIRequiresFullScreen 原样。
+- 实现：`CodaCoverFlow.swift`（仅音乐库与歌单详情横屏封面流；中心边=横屏高度55%，两侧各最多4张，侧封绕Y轴±60°，间距30%，倒影30%且35%→0；左滑下一张/右滑上一张不循环、边缘阻尼回弹、松手吸最近；中心索引每次跨过即时 UISelectionFeedbackGenerator；点击中心打开歌单/歌曲或当前歌播放暂停，点两侧只归中；沿用 ArtworkCache/Artwork 占位与空态文案）；`CodaPalette.swift`（64x64 简单确定性 k-means 4色按占比降序、过滤<5%、不足3色用主色明暗补足；URL 为 key 的200条 LRU 缓存，后台 Task.detached 取色，失败/未完成回退 Build11Policy.coverColor/darkGray）；`CodaAmbientBackground.swift`（4大圆色块+重模糊、20秒闭合不同轨迹、25%/主色亮度>0.7时40%黑遮罩、scenePhase/播放暂停冻结原位并续播、减弱动态效果静止）；`CodaLyrics.swift`+ApuMusicApp/Player（复用现有 LyricWord start/end 与 LyricTimeline；[start,end) 线性逐字，缺/坏 end 取下一字或行/下一行开始、顺序截断重叠、空字跳过，无法修正整行退回；当前行1.0/其他0.92，当前未填充40%/其他35%，其他1pt模糊且减弱动态效果关闭；当前行停在30%高度；换行 spring(0.5,0.85)、8行内逐行延迟0.03；复用 LyricsFollowPolicy 松手3秒恢复；翻译挂原文下方小二号并同步行高亮；横屏播放页左半封面+歌名歌手+进度+控制、右半同一 PlayingLyrics 且仅上下滑动、排除换歌手势；歌词卡片改主色，切歌0.8秒交叉淡化）。
+- 测试：新增 `ApuMusicTests/CodaEffectsTests.swift` 14条（封面流几何/无循环拖动/跨越反馈；四色/降序/<5%过滤/补色/回退/遮罩阈值/缓存命中/200淘汰/URL变更失效/四路径闭合；逐字半开区间/缺end与重叠修复/整行回退/边界/翻译对齐/样式与8行延迟/3秒恢复策略/开始暂停seek切歌状态）。既有106条单元测试与7条UI测试未删未改断言。
+- 当前状态：提交 `ae518bc` 在 `feat/coda-effects`；本机 Windows 无 Xcode/Swift 工具链，按派单不走云端测试/模拟器门禁：已完成全部 Swift 文件 tree-sitter 语法解析0错误、YAML/Info.plist 解析核对；**XCTest 构建与运行未执行，真机横屏/动画听感与视觉效果未验证**。待审核开发审核通过后再合 main、build 22→23 并走 ios-package-only 出 `ApuMusic-0.1.0-build23-unsigned.ipa`。
+- 首轮审核返修：`CodaNormalizedWord.end` 改为 `var` 修复编译错误（重叠截断需可变）；音乐库横屏封面流始终保留“喜欢的歌曲”“已下载”入口，空列表时使用现有占位图；本地歌单详情 `LocalPlaylistScreen` 同样按横屏封面流渲染（与导入歌单详情一致，含当前播放歌曲点击暂停/继续）。仍无 Xcode，未做编译/XCTest 运行验证。
+
 ## CI 提速：`ios-unsigned.yml` 按事件分流（2026-12-16，分支 `fix/ios-workflow-speed`）
 - 规则：push 到 main 只跑 `-only-testing:ApuMusicTests`，不再编 Release、不打 IPA、不跑 UI 冒烟/截图导出与校验；`workflow_dispatch` 照旧跑 `ApuMusicTests` + `ApuMusicUITests`、导出并校验 6 个必填页面截图、Release 打包并从构建产物 Info.plist 读版本号/build 生成 IPA 名。`ios-package-only.yml` 仅同步 XcodeGen 安装方式（固定 2.49.1 release zip + actions/cache），其余不变。
 - 其他：两 workflow 移除 `brew install xcodegen`；`ios-unsigned.yml` 加 `concurrency: ${{ github.workflow }}-${{ github.ref_name }}`、`cancel-in-progress: true`，checkout `fetch-depth: 1`。项目无 SPM 依赖（无 Package.resolved），未加 SourcePackages 缓存。未删测试、未改断言。
