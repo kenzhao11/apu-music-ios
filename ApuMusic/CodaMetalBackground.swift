@@ -83,7 +83,7 @@ final class CodaBackgroundTextureCache {
         }
 
         CodaLog.logger.notice("background texture prepare start key=\(key, privacy: .public)")
-        let task = Task<MTLTexture?, Never> { @MainActor in
+        let task = Task<MTLTexture?, Never> {
             var source = await ArtworkCache.shared.image(for: url,
                                                          pixelSize: Int(CodaBackgroundSettings.maxTextureSide))
             if source == nil, let fallbackURL, fallbackURL != url {
@@ -385,7 +385,7 @@ final class CodaMetalBackgroundView: UIView {
             return
         }
         let metalDevice = device
-        loadTask = Task { @MainActor [weak self] in
+        loadTask = Task { [weak self] in
             guard let metalDevice else { return }
             let texture = await CodaBackgroundTextureCache.shared.texture(for: url,
                                                                           fallbackURL: fallbackURL,
