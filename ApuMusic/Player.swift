@@ -24,15 +24,27 @@ final class PlaybackProgress: ObservableObject {
 final class PlaybackLyrics: ObservableObject {
     @Published var text = ""
     @Published var lines: [LyricLine] = []
+    @Published var translations: [String?] = []
     @Published var currentIndex = 0
+    @Published private(set) var position: Double = 0
     var hasLyrics: Bool { !lines.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private static let lyricsLogger = Logger(subsystem: "ApuMusic", category: "lyrics")
 
+    func resetForTrack() {
+        text = ""
+        lines = []
+        translations = []
+        currentIndex = 0
+        position = 0
+    }
+
     func follow(position: Double) {
-        let index = LyricTimeline.index(at: position, in: lines)
+        let safePosition = position.isFinite ? max(0, position) : 0
+        self.position = safePosition
+        let index = LyricTimeline.index(at: safePosition, in: lines)
         let starts = lines.prefix(3).map { String(format: "%.2f", $0.start) }.joined(separator: ",")
-        Self.lyricsLogger.debug("follow position=\(position, privacy: .public) lines=\(self.lines.count, privacy: .public) starts=\(starts, privacy: .public) index=\(index, privacy: .public)")
+        Self.lyricsLogger.debug("follow position=\(safePosition, privacy: .public) lines=\(self.lines.count, privacy: .public) starts=\(starts, privacy: .public) index=\(index, privacy: .public)")
         guard index != currentIndex else { return }
         currentIndex = index
     }
@@ -572,9 +584,7 @@ final class Player: ObservableObject {
         playbackMessage = "正在准备音频…"
         playbackFailed = false
         wantsPlayback = true
-        lyrics.text = ""
-        lyrics.lines = []
-        lyrics.currentIndex = 0
+        lyrics.resetForTrack()
         progress.update(position: 0, duration: 0)
         lockScreenArtwork = nil
         updateLockScreen()
@@ -1061,9 +1071,11 @@ final class Player: ObservableObject {
                   let (data, _) = try? await URLSession.shared.data(from: endpoint),
                   let decoded = try? JSONDecoder().decode(Lyrics.self, from: data), decoded.available,
                   let self, self.selection == selected else { return }
-            self.lyrics.lines = decoded.timedLines
+            let timedLines = decoded.timedLines
+            self.lyrics.lines = timedLines
+            self.lyrics.translations = CodaLyricTranslation.translations(original: timedLines, raw: decoded.translation)
             self.lyrics.text = decoded.plain.flatMap { $0.isEmpty ? nil : $0 } ?? decoded.translation ?? ""
-            let starts = decoded.timedLines.prefix(3).map { String(format: "%.2f", $0.start) }.joined(separator: ",")
+            let starts = timedLines.prefix(3).map { String(format: "%.2f", $0.start) }.joined(separator: ",")
             Self.logger.debug("Lyrics loaded timedLines=\(decoded.timedLines.count, privacy: .public) starts=\(starts, privacy: .public)")
             self.lyrics.follow(position: self.progress.timing.position)
         }

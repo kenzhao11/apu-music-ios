@@ -632,6 +632,22 @@ struct ArtistPortrait: View {
     }
 }
 
+private enum LibraryLandscapeRoute: Identifiable {
+    case favorites
+    case downloaded
+    case local(LocalPlaylist)
+    case imported(PlaylistSummary)
+
+    var id: String {
+        switch self {
+        case .favorites: return "favorites"
+        case .downloaded: return "downloaded"
+        case .local(let playlist): return "local-\(playlist.id)"
+        case .imported(let playlist): return "imported-\(playlist.id)"
+        }
+    }
+}
+
 struct LibraryScreen: View {
     var openPlayer: () -> Void
     @EnvironmentObject private var player: Player
@@ -642,53 +658,17 @@ struct LibraryScreen: View {
     @State private var creatingPlaylist = false
     @State private var playlistName = ""
     @State private var importingPlaylist = false
+    @State private var landscapeRoute: LibraryLandscapeRoute?
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("设置") {
-                    NavigationLink { AudioSettingsScreen() } label: {
-                        Label("音频设置", systemImage: "slider.horizontal.3")
-                    }
-                    .accessibilityIdentifier("音频设置")
-                }
-                Section {
-                        NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
-                        Label("喜欢的歌曲", systemImage: "heart.fill")
-                            .foregroundStyle(.white)
-                                .overlay(alignment: .trailing) { Text("\(favoriteLibrary.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-                Section("你的歌单") {
-                    NavigationLink { DownloadedScreen(openPlayer: openPlayer) } label: {
-                        Label("已下载", systemImage: "arrow.down.circle")
-                            .overlay(alignment: .trailing) { Text("\(DownloadStore.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
-                    }
-                    ForEach(localPlaylists) { playlist in
-                        NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
-                            HStack(spacing: 12) {
-                                Artwork(url: playlist.tracks.first?.artwork, size: 50)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(playlist.name).font(.system(size: 15, weight: .medium))
-                                    Text("\(playlist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }.padding(.vertical, 2)
-                        }
-                    }
-                    ForEach(summaries) { playlist in
-                        NavigationLink { PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer) } label: {
-                            HStack(spacing: 12) {
-                                Artwork(url: playlist.cover.flatMap(URL.init(string:)), size: 50)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(playlist.name).font(.system(size: 15, weight: .medium))
-                                    Text("\(playlist.trackCount ?? 0) 首歌曲").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }.padding(.vertical, 2)
-                        }.accessibilityIdentifier("导入歌单-\(playlist.id)")
-                    }
+            GeometryReader { geometry in
+                if geometry.size.width > geometry.size.height {
+                    landscapeCoverFlow
+                } else {
+                    portraitList
                 }
             }
-            .scrollContentBackground(.hidden)
             .background(Color.black)
             .navigationTitle("我的收藏")
             .toolbar {
@@ -719,6 +699,140 @@ struct LibraryScreen: View {
         }
         .accessibilityIdentifier("我的收藏页面")
     }
+
+    private var portraitList: some View {
+        List {
+            Section("设置") {
+                NavigationLink { AudioSettingsScreen() } label: {
+                    Label("音频设置", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityIdentifier("音频设置")
+            }
+            Section {
+                    NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
+                    Label("喜欢的歌曲", systemImage: "heart.fill")
+                        .foregroundStyle(.white)
+                            .overlay(alignment: .trailing) { Text("\(favoriteLibrary.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            Section("你的歌单") {
+                NavigationLink { DownloadedScreen(openPlayer: openPlayer) } label: {
+                    Label("已下载", systemImage: "arrow.down.circle")
+                        .overlay(alignment: .trailing) { Text("\(DownloadStore.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
+                }
+                ForEach(localPlaylists) { playlist in
+                    NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
+                        HStack(spacing: 12) {
+                            Artwork(url: playlist.tracks.first?.artwork, size: 50)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(playlist.name).font(.system(size: 15, weight: .medium))
+                                Text("\(playlist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.padding(.vertical, 2)
+                    }
+                }
+                ForEach(summaries) { playlist in
+                    NavigationLink { PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer) } label: {
+                        HStack(spacing: 12) {
+                            Artwork(url: playlist.cover.flatMap(URL.init(string:)), size: 50)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(playlist.name).font(.system(size: 15, weight: .medium))
+                                Text("\(playlist.trackCount ?? 0) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.padding(.vertical, 2)
+                    }.accessibilityIdentifier("导入歌单-\(playlist.id)")
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.black)
+    }
+
+    private var landscapeCoverFlow: some View {
+        let entries = landscapeEntries
+        return CodaCoverFlowView(items: entries.map(\.item), emptyText: "暂无歌单") { index in
+            guard entries.indices.contains(index) else { return }
+            landscapeRoute = entries[index].route
+        }
+        .background {
+            if let landscapeRoute {
+                NavigationLink(
+                    isActive: Binding(
+                        get: { self.landscapeRoute != nil },
+                        set: { if !$0 { self.landscapeRoute = nil } }
+                    )
+                ) {
+                    landscapeDestination(landscapeRoute)
+                } label: {
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private var landscapeEntries: [(item: CodaCoverFlowItem, route: LibraryLandscapeRoute)] {
+        var entries: [(item: CodaCoverFlowItem, route: LibraryLandscapeRoute)] = []
+        if let coverTrack = favoriteLibrary.tracks.first(where: { $0.artwork != nil }) ?? favoriteLibrary.tracks.first {
+            entries.append((
+                CodaCoverFlowItem(
+                    id: "favorites",
+                    title: "喜欢的歌曲",
+                    artworkURL: coverTrack.artworkURL(tier: "large"),
+                    fallbackURL: coverTrack.artworkURL(tier: "medium")
+                ),
+                .favorites
+            ))
+        }
+        if let downloaded = DownloadStore.tracks.first {
+            entries.append((
+                CodaCoverFlowItem(
+                    id: "downloaded",
+                    title: "已下载",
+                    artworkURL: downloaded.track.artworkURL(tier: "large"),
+                    fallbackURL: downloaded.track.artworkURL(tier: "medium")
+                ),
+                .downloaded
+            ))
+        }
+        for playlist in localPlaylists {
+            let coverTrack = playlist.tracks.first(where: { $0.artwork != nil }) ?? playlist.tracks.first
+            entries.append((
+                CodaCoverFlowItem(
+                    id: "local-\(playlist.id)",
+                    title: playlist.name,
+                    artworkURL: coverTrack?.artworkURL(tier: "large"),
+                    fallbackURL: coverTrack?.artworkURL(tier: "medium")
+                ),
+                .local(playlist)
+            ))
+        }
+        for playlist in summaries {
+            entries.append((
+                CodaCoverFlowItem(
+                    id: "imported-\(playlist.id)",
+                    title: playlist.name,
+                    artworkURL: Track.artworkURL(playlist.cover, tier: "large"),
+                    fallbackURL: Track.artworkURL(playlist.cover, tier: "medium")
+                ),
+                .imported(playlist)
+            ))
+        }
+        return entries
+    }
+
+    @ViewBuilder
+    private func landscapeDestination(_ route: LibraryLandscapeRoute) -> some View {
+        switch route {
+        case .favorites:
+            FavoriteScreen(openPlayer: openPlayer)
+        case .downloaded:
+            DownloadedScreen(openPlayer: openPlayer)
+        case .local(let playlist):
+            LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer)
+        case .imported(let playlist):
+            PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer)
+        }
+    }
     private func load() async {
         favoriteLibrary.refresh()
         localPlaylists = LibraryStore.playlists
@@ -735,6 +849,23 @@ struct PlaylistScreen: View {
     @State private var detail: PlaylistDetail?
     @State private var message = ""
     var body: some View {
+        GeometryReader { geometry in
+            if geometry.size.width > geometry.size.height {
+                landscapeCoverFlow
+            } else {
+                portraitList
+            }
+        }
+        .background(Color.black)
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("歌单详情")
+        .task {
+            do { detail = try await MusicAPI.get("local/imported-playlists/\(id)") }
+            catch { message = "歌单暂时无法加载" }
+        }
+    }
+
+    private var portraitList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if let detail {
@@ -759,12 +890,36 @@ struct PlaylistScreen: View {
                 } else if !message.isEmpty { Text(message).foregroundStyle(.secondary).padding(.top, 40) }
             }.padding(.horizontal, 18)
         }
-            .background(Color.black)
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .accessibilityIdentifier("歌单详情")
-        .task {
-            do { detail = try await MusicAPI.get("local/imported-playlists/\(id)") }
-            catch { message = "歌单暂时无法加载" }
+    }
+
+    private var landscapeEmptyText: String {
+        if !message.isEmpty { return message }
+        guard let detail else { return "" }
+        return detail.items.isEmpty ? "暂无歌曲" : ""
+    }
+
+    private var landscapeCoverFlow: some View {
+        let items = (detail?.items ?? []).map { track in
+            CodaCoverFlowItem(
+                id: track.id,
+                title: track.song,
+                artworkURL: track.artworkURL(tier: "large"),
+                fallbackURL: track.artworkURL(tier: "medium")
+            )
+        }
+        return CodaCoverFlowView(items: items, emptyText: landscapeEmptyText) { index in
+            guard let detail, detail.items.indices.contains(index) else { return }
+            let track = detail.items[index]
+            guard track.canPlay else {
+                player.markUnavailable(track)
+                return
+            }
+            if player.current?.id == track.id {
+                player.toggle()
+            } else {
+                player.setQueue(detail.items, start: track)
+                openPlayer()
+            }
         }
     }
 }
@@ -1002,7 +1157,7 @@ struct NowPlayingScreen: View {
     @EnvironmentObject private var favorites: FavoriteLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var showingFullLyrics = false
-    @State private var lyricsColor = UIColor(red: 0.13, green: 0.13, blue: 0.16, alpha: 1)
+    @State private var palette = CoverPalette.fallback(.darkGray)
     @State private var showingQueue = false
     @State private var coverOffset: CGFloat = 0
     @State private var coverOpacity: Double = 1
@@ -1010,114 +1165,44 @@ struct NowPlayingScreen: View {
     @State private var exclusionFrames: [CGRect] = []
     @GestureState private var pageSwipeState = PageSwipeState()
 
-    private var coverSize: CGFloat { min(UIScreen.main.bounds.width - 46, 376) }
+    private var coverSize: CGFloat {
+        let bounds = UIScreen.main.bounds
+        if bounds.width > bounds.height {
+            return min(bounds.width / 2 - 52, max(112, bounds.height * 0.34))
+        }
+        return min(bounds.width - 46, 376)
+    }
+
+    private var artworkKey: String {
+        "\(player.current?.id ?? ""):\(player.current?.artworkURL(tier: "medium")?.absoluteString ?? "")"
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            playerHeader
-            ScrollView {
-                VStack(spacing: 22) {
-                    ZStack {
-                        Artwork(url: player.current?.artworkURL(tier: "large"), fallbackURL: player.current?.artworkURL(tier: "medium"), size: coverSize, track: player.current)
-                            .id(player.current?.id ?? "")
-                            .offset(y: coverOffset)
-                            .opacity(coverOpacity)
+        GeometryReader { geometry in
+            let landscape = geometry.size.width > geometry.size.height
+            ZStack {
+                CodaAmbientBackground(palette: palette, isPlaying: player.isPlaying)
+                VStack(spacing: 0) {
+                    playerHeader
+                    if landscape {
+                        landscapeBody(in: geometry)
+                    } else {
+                        portraitBody
                     }
-                    .frame(width: coverSize, height: coverSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("歌曲封面")
-                    .accessibilityHint("上滑下一首，下滑上一首")
-                    .padding(.top, 4)
-                    HStack(spacing: 15) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(player.current?.song ?? "").font(.system(size: 22, weight: .bold)).lineLimit(2)
-                            Text(player.current?.singer ?? "").font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
-                            AudioBadgeRow()
-                        }
-                        Spacer(minLength: 0)
-                        Button(action: toggleFavorite) {
-                            Image(systemName: isFavorite ? "heart.fill" : "heart")
-                                .font(.system(size: 23)).foregroundStyle(isFavorite ? Color.pink : .white)
-                        }
-                        Button { if let current = player.current { downloads.download(current) } } label: {
-                            if let state = downloads.states[player.current?.id ?? ""] {
-                                TrackDownloadControl(state: state, size: 22)
-                            } else if let current = player.current, downloads.isDownloaded(current) {
-                                Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(.secondary)
-                            } else {
-                                Image(systemName: "arrow.down.to.line").font(.system(size: 20)).foregroundStyle(.white)
-                            }
-                        }
-                        .accessibilityLabel("下载歌曲")
-                    }
-                    PlaybackProgressControls(progress: player.progress, seek: player.seek)
-                        .playerExclusionZone()
-                    if let current = player.current,
-                       let state = downloads.states[current.id], let value = state.progress {
-                        ProgressView(value: value).frame(width: 110)
-                    }
-                    HStack {
-                        Button { player.shuffled.toggle() } label: {
-                            Image(systemName: "shuffle").foregroundStyle(player.shuffled ? Color(red: 0.72, green: 0.92, blue: 0.56) : .white)
-                        }
-                        Spacer()
-                        Button { Task { await player.previous() } } label: { Image(systemName: "backward.end.fill").font(.system(size: 26)) }
-                        Spacer()
-                        Button { player.toggle() } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 25, weight: .bold))
-                                .frame(width: 68, height: 68).background(.white).foregroundStyle(.black).clipShape(Circle())
-                        }
-                        .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
-                        .accessibilityIdentifier("全屏播放控制")
-                        Spacer()
-                        Button { Task { await player.next() } } label: { Image(systemName: "forward.end.fill").font(.system(size: 26)) }
-                        Spacer()
-                        Button { player.repeatMode = (player.repeatMode + 1) % 3 } label: {
-                            Image(systemName: player.repeatMode == 2 ? "repeat.1" : "repeat")
-                                .foregroundStyle(player.repeatMode > 0 ? Color(red: 0.72, green: 0.92, blue: 0.56) : .white)
-                        }
-                    }
-                    LyricsCard(lyrics: player.lyrics, backgroundColor: Color(uiColor: lyricsColor)) {
-                        logger.debug("Lyrics preview tapped; opening full-screen lyrics")
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = true }
-                    }
-                    .playerExclusionZone()
-                    HStack {
-                        Spacer()
-                        Button { showingQueue = true } label: { Label("播放队列", systemImage: "list.bullet").foregroundStyle(.white) }
-                    }.font(.system(size: 14)).padding(.top, 12)
                 }
-                .padding(.horizontal, 23).padding(.bottom, 22)
-            }
-            .scrollDisabled(pageSwipeState.dragging)
-            if !player.playbackMessage.isEmpty {
-                Text(player.playbackMessage)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(player.playbackFailed ? Color.orange : Color.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity)
-                    .background(Color(uiColor: .secondarySystemBackground))
-                    .accessibilityIdentifier("播放状态")
             }
         }
-        .background(Color.black.ignoresSafeArea())
         .coordinateSpace(name: "player")
         .onPreferenceChange(PlayerExclusionFramesKey.self) { exclusionFrames = $0 }
         .simultaneousGesture(pageSwipe)
         .fullScreenCover(isPresented: $showingFullLyrics) {
-            LyricsScreen(lyrics: player.lyrics, backgroundColor: lyricsColor) {
+            LyricsScreen(lyrics: player.lyrics, backgroundColor: palette.primary) {
                 showingFullLyrics = false
             }
             .environmentObject(player)
         }
-        .task(id: player.current?.id) {
-            lyricsColor = .darkGray
-            guard let url = player.current?.artworkURL(tier: "medium"),
-                  let image = await ArtworkCache.shared.image(for: url, pixelSize: 96), !Task.isCancelled else { return }
-            lyricsColor = Build11Policy.coverColor(image)
+        .task(id: artworkKey) {
+            await loadPalette(for: player.current?.artworkURL(tier: "medium"))
         }
         .sheet(isPresented: $showingQueue) {
             NavigationStack {
@@ -1140,6 +1225,185 @@ struct NowPlayingScreen: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
             }
+        }
+    }
+
+    private var portraitBody: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 22) {
+                    coverArtwork(size: coverSize)
+                        .padding(.top, 4)
+                    songInfoRow
+                    PlaybackProgressControls(progress: player.progress, seek: player.seek)
+                        .playerExclusionZone()
+                    downloadProgress
+                    playbackButtons
+                    LyricsCard(lyrics: player.lyrics, backgroundColor: Color(uiColor: palette.primary)) {
+                        logger.debug("Lyrics preview tapped; opening full-screen lyrics")
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = true }
+                    }
+                    .playerExclusionZone()
+                    queueButton
+                        .padding(.top, 12)
+                }
+                .padding(.horizontal, 23).padding(.bottom, 22)
+            }
+            .scrollDisabled(pageSwipeState.dragging)
+            playbackStatus
+        }
+    }
+
+    private func landscapeBody(in geometry: GeometryProxy) -> some View {
+        let halfWidth = geometry.size.width / 2
+        let side = min(halfWidth - 52, max(112, geometry.size.height * 0.34))
+        return HStack(spacing: 0) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 12) {
+                    coverArtwork(size: side)
+                    songInfoRow
+                    PlaybackProgressControls(progress: player.progress, seek: player.seek)
+                        .playerExclusionZone()
+                    downloadProgress
+                    playbackButtons
+                    queueButton
+                    playbackStatus
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+            }
+            .frame(width: halfWidth)
+            .scrollDisabled(pageSwipeState.dragging)
+            PlayingLyrics(lyrics: player.lyrics, height: nil)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .frame(width: geometry.size.width - halfWidth, maxHeight: .infinity)
+                .playerExclusionZone()
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func coverArtwork(size: CGFloat) -> some View {
+        ZStack {
+            Artwork(url: player.current?.artworkURL(tier: "large"), fallbackURL: player.current?.artworkURL(tier: "medium"), size: size, track: player.current)
+                .id(player.current?.id ?? "")
+                .offset(y: coverOffset)
+                .opacity(coverOpacity)
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .accessibilityLabel("歌曲封面")
+        .accessibilityHint("上滑下一首，下滑上一首")
+    }
+
+    private var songInfoRow: some View {
+        HStack(spacing: 15) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(player.current?.song ?? "").font(.system(size: 22, weight: .bold)).lineLimit(2)
+                Text(player.current?.singer ?? "").font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
+                AudioBadgeRow()
+            }
+            Spacer(minLength: 0)
+            Button(action: toggleFavorite) {
+                Image(systemName: isFavorite ? "heart.fill" : "heart")
+                    .font(.system(size: 23)).foregroundStyle(isFavorite ? Color.pink : .white)
+            }
+            Button { if let current = player.current { downloads.download(current) } } label: {
+                if let state = downloads.states[player.current?.id ?? ""] {
+                    TrackDownloadControl(state: state, size: 22)
+                } else if let current = player.current, downloads.isDownloaded(current) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 20)).foregroundStyle(.white)
+                }
+            }
+            .accessibilityLabel("下载歌曲")
+        }
+    }
+
+    @ViewBuilder
+    private var downloadProgress: some View {
+        if let current = player.current,
+           let state = downloads.states[current.id], let value = state.progress {
+            ProgressView(value: value).frame(width: 110)
+        }
+    }
+
+    private var playbackButtons: some View {
+        HStack {
+            Button { player.shuffled.toggle() } label: {
+                Image(systemName: "shuffle").foregroundStyle(player.shuffled ? Color(red: 0.72, green: 0.92, blue: 0.56) : .white)
+            }
+            Spacer()
+            Button { Task { await player.previous() } } label: { Image(systemName: "backward.end.fill").font(.system(size: 26)) }
+            Spacer()
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 25, weight: .bold))
+                    .frame(width: 68, height: 68).background(.white).foregroundStyle(.black).clipShape(Circle())
+            }
+            .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+            .accessibilityIdentifier("全屏播放控制")
+            Spacer()
+            Button { Task { await player.next() } } label: { Image(systemName: "forward.end.fill").font(.system(size: 26)) }
+            Spacer()
+            Button { player.repeatMode = (player.repeatMode + 1) % 3 } label: {
+                Image(systemName: player.repeatMode == 2 ? "repeat.1" : "repeat")
+                    .foregroundStyle(player.repeatMode > 0 ? Color(red: 0.72, green: 0.92, blue: 0.56) : .white)
+            }
+        }
+    }
+
+    private var queueButton: some View {
+        HStack {
+            Spacer()
+            Button { showingQueue = true } label: { Label("播放队列", systemImage: "list.bullet").foregroundStyle(.white) }
+        }.font(.system(size: 14))
+    }
+
+    @ViewBuilder
+    private var playbackStatus: some View {
+        if !player.playbackMessage.isEmpty {
+            Text(player.playbackMessage)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(player.playbackFailed ? Color.orange : Color.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .accessibilityIdentifier("播放状态")
+        }
+    }
+
+    @MainActor
+    private func loadPalette(for url: URL?) async {
+        guard let url else {
+            crossfadePalette(.fallback(.darkGray))
+            return
+        }
+        if let cached = CoverPaletteCache.shared.cachedPalette(forKey: url.absoluteString) {
+            crossfadePalette(cached)
+            return
+        }
+        guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 64), !Task.isCancelled else {
+            if !Task.isCancelled { crossfadePalette(.fallback(.darkGray)) }
+            return
+        }
+        if Task.isCancelled { return }
+        // While the background extraction is pending, use the existing
+        // single-color policy as the immediate fallback.
+        crossfadePalette(.fallbackColor(image))
+        let extracted = await CoverPaletteCache.shared.palette(for: url, image: image)
+        guard !Task.isCancelled else { return }
+        crossfadePalette(extracted)
+    }
+
+    @MainActor
+    private func crossfadePalette(_ next: CoverPalette) {
+        withAnimation(.easeInOut(duration: 0.8)) {
+            palette = next
         }
     }
 
@@ -1423,8 +1687,10 @@ struct LyricsControlBar: View {
 
 struct PlayingLyrics: View {
     @ObservedObject var lyrics: PlaybackLyrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var followPolicy = LyricsFollowPolicy()
     @State private var scrollTask: Task<Void, Never>?
+    @State private var lyricDragActive = false
     /// `nil` lets the scroll view take all remaining height (full-screen use).
     var height: CGFloat? = 150
 
@@ -1435,44 +1701,75 @@ struct PlayingLyrics: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             GeometryReader { geometry in
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 18) {
-                        ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                            let active = index == lyrics.currentIndex
-                            Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.system(size: active ? 19 : 15, weight: active ? .semibold : .regular))
-                                .foregroundStyle(active ? .white : .secondary)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 18) {
+                            ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
+                                let active = index == lyrics.currentIndex
+                                let translation = lyrics.translations.indices.contains(index) ? lyrics.translations[index] : nil
+                                let normalized = active ? CodaLyricTiming.normalizedWords(forLineAt: index, in: lyrics.lines) : nil
+                                let lineAnimation = CodaLyricsMotion.animation(
+                                    forLine: index,
+                                    current: lyrics.currentIndex,
+                                    count: lyrics.lines.count,
+                                    reduceMotion: reduceMotion
+                                )
+                                CodaLyricLineView(
+                                    line: line,
+                                    translation: translation,
+                                    active: active,
+                                    position: lyrics.position,
+                                    normalizedWords: normalized,
+                                    reduceMotion: reduceMotion,
+                                    animation: lineAnimation,
+                                    animationKey: lyrics.currentIndex
+                                )
                                 .id(index)
+                            }
                         }
-                    }.padding(.vertical, max(30, geometry.size.height / 2 - 24))
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .simultaneousGesture(DragGesture(minimumDistance: 8)
-                    .onChanged { _ in
-                        followPolicy.beginDragging()
-                        scrollTask?.cancel()
+                        .padding(.top, max(30, geometry.size.height * CodaLyricsMotion.focusAnchorY))
+                        .padding(.bottom, max(30, geometry.size.height * (1 - CodaLyricsMotion.focusAnchorY)))
                     }
-                    .onEnded { _ in
-                        followPolicy.endDragging(at: ProcessInfo.processInfo.systemUptime)
-                        scrollTask?.cancel()
-                        scrollTask = Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(3))
-                            guard !Task.isCancelled,
-                                  followPolicy.canFollow(at: ProcessInfo.processInfo.systemUptime) else { return }
-                            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(lyrics.currentIndex, anchor: .center) }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .modifier(CodaLyricsScrollBounceModifier(reduceMotion: reduceMotion))
+                    .simultaneousGesture(DragGesture(minimumDistance: 8)
+                        .onChanged { value in
+                            guard abs(value.translation.height) >= abs(value.translation.width) else { return }
+                            if !lyricDragActive {
+                                lyricDragActive = true
+                                followPolicy.beginDragging()
+                                scrollTask?.cancel()
+                            }
                         }
-                    })
-                .onAppear { proxy.scrollTo(lyrics.currentIndex, anchor: .center) }
-                .onChange(of: lyrics.currentIndex) { index in
-                    guard followPolicy.canFollow(at: ProcessInfo.processInfo.systemUptime) else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(index, anchor: .center) }
+                        .onEnded { value in
+                            guard lyricDragActive else { return }
+                            lyricDragActive = false
+                            guard abs(value.translation.height) >= abs(value.translation.width) else { return }
+                            followPolicy.endDragging(at: ProcessInfo.processInfo.systemUptime)
+                            scrollTask?.cancel()
+                            scrollTask = Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(3))
+                                guard !Task.isCancelled,
+                                      followPolicy.canFollow(at: ProcessInfo.processInfo.systemUptime) else { return }
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    proxy.scrollTo(lyrics.currentIndex, anchor: CodaLyricsMotion.focusAnchor)
+                                }
+                            }
+                        })
+                    .onAppear { proxy.scrollTo(lyrics.currentIndex, anchor: CodaLyricsMotion.focusAnchor) }
+                    .onChange(of: lyrics.currentIndex) { index in
+                        guard followPolicy.canFollow(at: ProcessInfo.processInfo.systemUptime) else { return }
+                        let animation: Animation = reduceMotion
+                            ? .easeInOut(duration: 0.2)
+                            : .spring(response: CodaLyricsMotion.springResponse,
+                                      dampingFraction: CodaLyricsMotion.springDampingFraction)
+                        withAnimation(animation) {
+                            proxy.scrollTo(index, anchor: CodaLyricsMotion.focusAnchor)
+                        }
+                    }
+                    .onDisappear { scrollTask?.cancel() }
                 }
-                .onDisappear { scrollTask?.cancel() }
-            }
             }.frame(height: height)
         }
     }
