@@ -217,8 +217,10 @@ final class MusicSmokeTests: XCTestCase {
             return high >= 28 && high - low >= 10
         }
         XCTAssertGreaterThanOrEqual(vivid.count, 2, "播放页背景应显示封面色彩，实际采样=\(secondSamples)")
-        let changed = zip(firstSamples, secondSamples).contains { old, new in
-            abs(old.r - new.r) + abs(old.g - new.g) + abs(old.b - new.b) >= 6
+        let changed = zip(firstSamples, secondSamples).contains { pair in
+            let old = pair.0
+            let new = pair.1
+            return abs(old.r - new.r) + abs(old.g - new.g) + abs(old.b - new.b) >= 6
         }
         XCTAssertTrue(changed, "播放页背景应持续流动，两帧采样未变化=\(firstSamples)/\(secondSamples)")
     }

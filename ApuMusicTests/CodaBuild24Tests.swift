@@ -6,8 +6,8 @@ import XCTest
 final class CodaBuild24Tests: XCTestCase {
     func testBuild24CoverFlowSpecMatchesFinalParameters() {
         let side = CodaCoverFlowSpec.centerSide(landscapeWidth: 926, landscapeHeight: 428)
-        XCTAssertEqual(side, 428 * 0.66, accuracy: 0.001)
-        XCTAssertEqual(CodaCoverFlowSpec.centerSide(landscapeWidth: 700, landscapeHeight: 900), 700 * 0.46, accuracy: 0.001)
+        XCTAssertEqual(side, CGFloat(428 * 0.66), accuracy: 0.001)
+        XCTAssertEqual(CodaCoverFlowSpec.centerSide(landscapeWidth: 700, landscapeHeight: 900), CGFloat(700 * 0.46), accuracy: 0.001)
         XCTAssertEqual(CodaCoverFlowSpec.centerHeightFraction, 0.66, accuracy: 0.001)
         XCTAssertEqual(CodaCoverFlowSpec.centerWidthFraction, 0.46, accuracy: 0.001)
         XCTAssertEqual(CodaCoverFlowSpec.centerYFraction, 0.46, accuracy: 0.001)
