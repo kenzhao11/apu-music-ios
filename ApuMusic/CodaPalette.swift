@@ -154,7 +154,7 @@ enum CoverColorExtractor {
             if $0.1 != $1.1 { return $0.1 > $1.1 }
             return $0.0.packed < $1.0.packed
         }
-        guard let primary = extracted.first else { return .fallback(.darkGray) }
+        guard let primary = extracted.first?.0 else { return .fallback(.darkGray) }
 
         var colors = extracted.map { $0.0.uiColor }
         var ratios = extracted.map(\.1)
