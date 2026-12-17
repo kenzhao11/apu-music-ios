@@ -107,7 +107,8 @@ struct CodaCoverFlowView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let landscapeHeight = max(proxy.size.height, UIScreen.main.bounds.height)
+            let screenShortSide = min(UIScreen.main.bounds.width, UIScreen.main.bounds.height)
+            let landscapeHeight = max(proxy.size.height, screenShortSide)
             let side = CodaCoverFlowMetrics.centerSide(landscapeHeight: landscapeHeight)
             let spacing = CodaCoverFlowMetrics.spacing(coverSide: side)
             let reflection = CodaCoverFlowMetrics.reflectionHeight(coverSide: side)
