@@ -19,6 +19,19 @@ struct PlaybackQueue {
         index = self.tracks.firstIndex(of: track) ?? 0
     }
 
+    @discardableResult
+    mutating func select(index: Int) -> Track? {
+        guard tracks.indices.contains(index) else { return nil }
+        self.index = index
+        return current
+    }
+
+    mutating func insert(_ track: Track, at index: Int) {
+        let target = min(max(0, index), tracks.count)
+        tracks.insert(track, at: target)
+        if target <= self.index { self.index += 1 }
+    }
+
     mutating func advanceAfterFailure(attemptedIDs: Set<String>) -> Track? {
         guard !tracks.isEmpty, index + 1 < tracks.count else { return nil }
         for nextIndex in (index + 1)..<tracks.count {

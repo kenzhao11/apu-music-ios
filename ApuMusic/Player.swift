@@ -292,6 +292,16 @@ final class Player: ObservableObject {
     /// `setQueue` relinquishes FM, so only one owner ever sounds.
     @Published private(set) var fmActive = false
     @Published private(set) var fmPoolCount = 0
+    /// build30: 本次 FM 已播过的歌（按首次播放顺序，供横屏封面流左侧展示）。
+    @Published private(set) var fmPlayedTracks: [Track] = []
+    /// build30: FM 已预取的下一首（队列下一首；到队尾时为 nil，右侧不显示）。
+    var fmNextTrack: Track? {
+        guard fmActive else { return nil }
+        let nextIndex = currentIndex + 1
+        guard queue.indices.contains(nextIndex) else { return nil }
+        let track = queue[nextIndex]
+        return track.canPlay && !isUnavailable(track) ? track : nil
+    }
     @Published private(set) var effectPreset: AudioEffectPreset = AudioPreferences.effectPreset
     @Published private(set) var qualityTier: PlaybackQuality = AudioPreferences.qualityTier
     /// build22: 移动网络音质偏好（默认 cap320：流量下封顶 320k）。
@@ -551,6 +561,7 @@ final class Player: ObservableObject {
 
     private func relinquishFm() {
         fmActive = false
+        fmPlayedTracks = []
         cancelFmSoundWatchdog()
     }
 
@@ -580,6 +591,7 @@ final class Player: ObservableObject {
                     fmPoolCount = fmPool.count
                     Self.logger.error("FM pool load failed, using cached pool tracks=\(cached.count, privacy: .public): \(String(reflecting: error as NSError), privacy: .private)")
                     playbackMessage = "网络暂时不可用，已用上次缓存的 FM 池子"
+                    fmPlayedTracks = []
                     beginFmRound(avoidingFirstID: nil)
                     return
                 }
@@ -593,6 +605,7 @@ final class Player: ObservableObject {
                 return
             }
         }
+        fmPlayedTracks = []
         beginFmRound(avoidingFirstID: nil)
     }
 
@@ -736,7 +749,10 @@ final class Player: ObservableObject {
         clearEngine()
         current = track
         // FM 最近播放记忆：一首歌开始播就记（去重后放最前），不等播完。
-        if fmActive { FmRecentStore.record(track.id) }
+        if fmActive {
+            FmRecentStore.record(track.id)
+            recordFmPlayed(track)
+        }
         playbackMessage = "正在准备音频…"
         playbackFailed = false
         wantsPlayback = true
@@ -1189,6 +1205,31 @@ final class Player: ObservableObject {
         }
         return fallback
     }
+    private func recordFmPlayed(_ track: Track) {
+        fmPlayedTracks.removeAll { $0.id == track.id }
+        fmPlayedTracks.append(track)
+    }
+
+    /// build30: FM 横屏封面流点已播过的歌 = 重新播那首。
+    /// 在当前轮队列中就直接选回该曲；不在当前轮（上一轮已播过）则插到当前曲后并选中。
+    func playFmTrack(_ track: Track) {
+        guard fmActive, track.canPlay, !isUnavailable(track) else { return }
+        if let index = queue.firstIndex(where: { $0.id == track.id }) {
+            guard index != currentIndex else { return }
+            guard playbackQueue.select(index: index) != nil else { return }
+            queue = playbackQueue.tracks
+            currentIndex = playbackQueue.index
+            prepareCurrent()
+            return
+        }
+        let insertAt = min(currentIndex + 1, playbackQueue.tracks.count)
+        playbackQueue.insert(track, at: insertAt)
+        guard playbackQueue.select(index: insertAt) != nil else { return }
+        queue = playbackQueue.tracks
+        currentIndex = playbackQueue.index
+        prepareCurrent()
+    }
+
     func next() async {
         guard !queue.isEmpty else { return }
         if fmActive {

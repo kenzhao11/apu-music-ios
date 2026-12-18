@@ -1348,34 +1348,34 @@ struct NowPlayingScreen: View {
     }
 
     private func landscapeBody(in geometry: GeometryProxy) -> some View {
-        let halfWidth = geometry.size.width / 2
-        let side = min(halfWidth - 52, max(112, geometry.size.height * 0.34))
-        return HStack(spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 12) {
-                    coverArtwork(size: side)
-                    songInfoRow
-                    PlaybackProgressControls(progress: player.progress, seek: player.seek)
-                        .playerExclusionZone()
-                    downloadProgress
-                    playbackButtons
-                    queueButton
-                    playbackStatus
+        let tracks: [Track] = player.queue.isEmpty ? [player.current].compactMap { $0 } : player.queue
+        let items = LandscapeCoverFlowSupport.queueItems(tracks)
+        return ZStack(alignment: .bottom) {
+            CodaCoverFlowView(
+                items: items,
+                emptyText: "暂无歌曲",
+                screen: "player",
+                focusID: player.current?.id,
+                transparentBackground: true,
+                captionBottomPadding: 62
+            ) { index in
+                guard tracks.indices.contains(index) else { return }
+                let track = tracks[index]
+                if player.current?.id == track.id {
+                    player.toggle()
+                } else {
+                    player.setQueue(tracks, start: track)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
             }
-            .frame(width: halfWidth)
-            .scrollDisabled(pageSwipeState.dragging)
-            PlayingLyrics(lyrics: player.lyrics, height: nil)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .frame(width: geometry.size.width - halfWidth)
-                .frame(maxHeight: .infinity)
-                .playerExclusionZone()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CoverFlowPlaybackBar(
+                showPrevious: true,
+                playIdentifier: "播放页封面流播放控制",
+                previousIdentifier: "播放页封面流上一首",
+                nextIdentifier: "播放页封面流下一首"
+            )
         }
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func coverArtwork(size: CGFloat) -> some View {

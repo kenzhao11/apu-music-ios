@@ -175,7 +175,29 @@ struct CodaCoverCardProjection: GeometryEffect {
 struct CodaCoverFlowView: View {
     let items: [CodaCoverFlowItem]
     let emptyText: String
+    let screen: String?
+    let focusID: String?
+    let transparentBackground: Bool
+    let captionBottomPadding: CGFloat
     let onActivate: (Int) -> Void
+
+    init(
+        items: [CodaCoverFlowItem],
+        emptyText: String,
+        screen: String? = nil,
+        focusID: String? = nil,
+        transparentBackground: Bool = false,
+        captionBottomPadding: CGFloat = 8,
+        onActivate: @escaping (Int) -> Void
+    ) {
+        self.items = items
+        self.emptyText = emptyText
+        self.screen = screen
+        self.focusID = focusID
+        self.transparentBackground = transparentBackground
+        self.captionBottomPadding = captionBottomPadding
+        self.onActivate = onActivate
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var currentIndex = 0
@@ -202,7 +224,9 @@ struct CodaCoverFlowView: View {
             let centerY = proxy.size.height * CodaCoverFlowSpec.centerYFraction
 
             ZStack {
-                Color.black
+                if !transparentBackground {
+                    Color.black
+                }
                 if items.isEmpty {
                     Text(emptyText)
                         .font(.system(size: 15))
@@ -240,6 +264,7 @@ struct CodaCoverFlowView: View {
                                 }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(items[index].title)
+                                .accessibilityIdentifier("封面流封面-\(items[index].id)")
                                 .accessibilityAddTraits(.isButton)
                             }
                         }
@@ -292,14 +317,20 @@ struct CodaCoverFlowView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
-                CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public) size=\(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
+                if let screen {
+                    let index = LandscapeCoverFlowSupport.focusIndex(itemIDs: items.map(\.id), focusID: focusID)
+                    CodaLog.logger.notice("\(LandscapeCoverFlowSupport.appearLog(screen: screen, items: items.count, index: index), privacy: .public)")
+                } else {
+                    CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public) size=\(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
+                }
             }
         }
-        .background(Color.black)
+        .background { if !transparentBackground { Color.black } }
         .accessibilityIdentifier("CodaCoverFlow")
         .onAppear { syncTracker() }
-        .onChange(of: items.count) { _ in syncTracker() }
-        .onChange(of: items.map(\.id)) { _ in syncTracker() }
+        .onChange(of: items.count) { _ in syncTracker(animated: focusID != nil && !reduceMotion) }
+        .onChange(of: items.map(\.id)) { _ in syncTracker(animated: focusID != nil && !reduceMotion) }
+        .onChange(of: focusID) { _ in syncTracker(animated: !reduceMotion) }
     }
 
     private func caption(for item: CodaCoverFlowItem) -> some View {
@@ -319,7 +350,7 @@ struct CodaCoverFlowView: View {
         }
         .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, 8)
+        .padding(.bottom, captionBottomPadding)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }
@@ -394,7 +425,7 @@ struct CodaCoverFlowView: View {
         feedback.selectionChanged()
     }
 
-    private func syncTracker() {
+    private func syncTracker(animated: Bool = false) {
         if items.isEmpty {
             currentIndex = 0
             feedbackIndex = 0
@@ -402,9 +433,19 @@ struct CodaCoverFlowView: View {
             tracker = CodaCoverFlowTracker(count: 0)
             return
         }
-        currentIndex = min(max(0, currentIndex), items.count - 1)
-        feedbackIndex = currentIndex
+        let target: Int
+        if let focusID, let index = items.firstIndex(where: { $0.id == focusID }) {
+            target = index
+        } else {
+            target = min(max(0, currentIndex), items.count - 1)
+        }
+        if animated && target != currentIndex {
+            withAnimation(snapAnimation) { currentIndex = target }
+        } else {
+            currentIndex = target
+        }
+        feedbackIndex = target
         dragTranslation = 0
-        tracker = CodaCoverFlowTracker(count: items.count, index: currentIndex)
+        tracker = CodaCoverFlowTracker(count: items.count, index: target)
     }
 }

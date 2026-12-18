@@ -18,6 +18,34 @@ struct FmScreen: View {
     private var recordSize: CGFloat { min(UIScreen.main.bounds.width - 64, 340) }
 
     var body: some View {
+        GeometryReader { geometry in
+            Group {
+                if geometry.size.width > geometry.size.height {
+                    landscapeBody
+                } else {
+                    portraitBody
+                }
+            }
+        }
+        .clipped()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 根容器不能挂 accessibilityIdentifier：SwiftUI 会把它覆盖到全部子元素上
+        // （子按钮的 FM播放控制/FM下一首 会被改成同一个 id），故不挂、测试按标题文本查。
+        .task {
+            if displayedTrack == nil { displayedTrack = player.current }
+            await player.startFmIfNeeded()
+            if displayedTrack == nil { displayedTrack = player.current }
+        }
+        .onChange(of: player.current?.id) { _ in handleTrackChange() }
+        .onChange(of: player.isPlaying) { playing in
+            if switchTask == nil {
+                withAnimation(.easeOut(duration: 0.3)) { tonearmDown = playing }
+            }
+        }
+        .onDisappear { switchTask?.cancel(); switchTask = nil }
+    }
+
+    private var portraitBody: some View {
         ZStack {
             background
             VStack(spacing: 16) {
@@ -62,22 +90,48 @@ struct FmScreen: View {
             }
             .padding(.bottom, 10)
         }
-        .clipped()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 根容器不能挂 accessibilityIdentifier：SwiftUI 会把它覆盖到全部子元素上
-        // （子按钮的 FM播放控制/FM下一首 会被改成同一个 id），故不挂、测试按标题文本查。
-        .task {
-            if displayedTrack == nil { displayedTrack = player.current }
-            await player.startFmIfNeeded()
-            if displayedTrack == nil { displayedTrack = player.current }
-        }
-        .onChange(of: player.current?.id) { _ in handleTrackChange() }
-        .onChange(of: player.isPlaying) { playing in
-            if switchTask == nil {
-                withAnimation(.easeOut(duration: 0.3)) { tonearmDown = playing }
+    }
+
+    private var landscapeBody: some View {
+        let built = LandscapeCoverFlowSupport.fmItems(
+            played: player.fmPlayedTracks,
+            current: player.current,
+            next: player.fmNextTrack
+        )
+        let items = built.items
+        return ZStack(alignment: .bottom) {
+            CodaAmbientBackground(
+                artworkURL: player.current?.artworkURL(tier: "large"),
+                fallbackURL: player.current?.artworkURL(tier: "medium"),
+                isPlaying: player.isPlaying
+            )
+            CodaCoverFlowView(
+                items: items,
+                emptyText: "暂无歌曲",
+                screen: "fm",
+                focusID: built.focusID,
+                transparentBackground: true,
+                captionBottomPadding: 62
+            ) { index in
+                guard items.indices.contains(index) else { return }
+                let item = items[index]
+                if item.id == player.current?.id {
+                    player.toggle()
+                } else if let next = player.fmNextTrack, item.id == next.id {
+                    Task { await player.next() }
+                } else if let track = player.fmPlayedTracks.first(where: { $0.id == item.id }) {
+                    player.playFmTrack(track)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CoverFlowPlaybackBar(
+                showPrevious: false,
+                playIdentifier: "FM封面流播放控制",
+                previousIdentifier: "",
+                nextIdentifier: "FM封面流下一首"
+            )
         }
-        .onDisappear { switchTask?.cancel(); switchTask = nil }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - 背景（封面放大模糊 + 压暗，切歌淡入淡出）
