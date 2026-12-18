@@ -388,8 +388,6 @@ final class MusicSmokeTests: XCTestCase {
                                       bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
         context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
         let nx0 = max(0, (region.minX - screen.minX) / screen.width)
         let nx1 = min(1, (region.maxX - screen.minX) / screen.width)
