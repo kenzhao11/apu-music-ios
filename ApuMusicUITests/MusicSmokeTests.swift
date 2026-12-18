@@ -379,6 +379,97 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(found, "支持方向时应跟随设备旋转并显示封面流；旋转前 frame=\(before)")
     }
 
+    func testBuild30PlayerLandscapeCoverFlowAndPortraitUnchanged() {
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        openHelloFromSearch()
+        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
+        let playPause = app.buttons["全屏播放控制"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 8))
+        let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
+        wait(for: [playing], timeout: 15)
+        attach(app.screenshot(), name: "build30竖屏播放页")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
+        let found = coverFlow.waitForExistence(timeout: 8)
+        if found {
+            let caption = app.staticTexts["封面流标题"]
+            XCTAssertTrue(caption.waitForExistence(timeout: 5), "播放页横屏封面流应显示当前歌名")
+            XCTAssertEqual(caption.label, "Hello")
+            let landscapePlay = app.buttons["播放页封面流播放控制"]
+            XCTAssertTrue(landscapePlay.waitForExistence(timeout: 5), "播放页横屏底部应有播放控制")
+            XCTAssertTrue(app.buttons["播放页封面流上一首"].exists, "播放页横屏底部应有上一首")
+            XCTAssertTrue(app.buttons["播放页封面流下一首"].exists, "播放页横屏底部应有下一首")
+            let centerCard = coverFlow.buttons["Hello"].firstMatch
+            if centerCard.waitForExistence(timeout: 3) {
+                let before = landscapePlay.label
+                centerCard.tap()
+                let toggled = expectation(for: NSPredicate(format: "label != %@", before), evaluatedWith: landscapePlay)
+                wait(for: [toggled], timeout: 5)
+                centerCard.tap()
+                let restored = expectation(for: NSPredicate(format: "label == %@", before), evaluatedWith: landscapePlay)
+                wait(for: [restored], timeout: 5)
+            }
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        attach(XCUIScreen.main.screenshot(), name: "build30横屏播放页封面流")
+        XCTAssertTrue(found, "播放页横屏应切换为 CodaCoverFlow 封面流")
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.buttons["全屏播放控制"].waitForExistence(timeout: 5), "转回竖屏应恢复原播放页")
+        XCTAssertTrue(app.buttons["展开歌词"].exists, "转回竖屏应保留歌词卡")
+    }
+
+    func testBuild30FmLandscapeCoverFlowAndPortraitUnchanged() {
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 15))
+        let playPause = app.buttons["FM播放控制"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 8))
+        let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
+        wait(for: [playing], timeout: 15)
+        attach(app.screenshot(), name: "build30竖屏FM")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
+        let found = coverFlow.waitForExistence(timeout: 8)
+        if found {
+            let caption = app.staticTexts["封面流标题"]
+            XCTAssertTrue(caption.waitForExistence(timeout: 5), "FM 横屏封面流应显示当前歌名")
+            let currentTitle = caption.label
+            XCTAssertTrue(currentTitle.hasPrefix("FM Song"), "FM 横屏当前歌应为 FM 曲目，实际=\(currentTitle)")
+            let landscapePlay = app.buttons["FM封面流播放控制"]
+            XCTAssertTrue(landscapePlay.waitForExistence(timeout: 5), "FM 横屏底部应有播放控制")
+            let next = app.buttons["FM封面流下一首"]
+            XCTAssertTrue(next.waitForExistence(timeout: 5), "FM 横屏底部应有下一首")
+            next.tap()
+            let changed = expectation(for: NSPredicate(format: "label != %@", currentTitle), evaluatedWith: caption)
+            wait(for: [changed], timeout: 8)
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        attach(XCUIScreen.main.screenshot(), name: "build30横屏FM封面流")
+        XCTAssertTrue(found, "FM 横屏应切换为 CodaCoverFlow 封面流")
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 5), "转回竖屏应恢复原 FM 页")
+        XCTAssertTrue(app.buttons["FM播放控制"].waitForExistence(timeout: 5), "转回竖屏应保留原 FM 播放控制")
+    }
+
+    func testBuild30LibraryLandscapeCoverFlowStillWorks() {
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 8))
+        app.buttons["我的收藏"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["我的收藏页面"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
+        let found = coverFlow.waitForExistence(timeout: 8)
+        if found {
+            XCTAssertTrue(app.staticTexts["封面流标题"].waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        attach(XCUIScreen.main.screenshot(), name: "build30横屏资料库封面流")
+        XCTAssertTrue(found, "收藏页横屏封面流仍应正常")
+    }
+
     private func brightTextBounds(_ image: UIImage, region: CGRect, screen: CGRect) -> CGRect? {
         guard let cg = image.cgImage, screen.width > 0, screen.height > 0 else { return nil }
         let width = 320

@@ -15,6 +15,7 @@ required_screens = [
     "build24播放页背景-1", "build24播放页背景-2", "build24全屏歌词",
     "build24横屏资料库封面流", "build24设置版本号",
     "build25歌词卡居中", "build25全屏歌词背景-1", "build25全屏歌词背景-2", "build25横屏资料库封面流",
+    "build30竖屏播放页", "build30横屏播放页封面流", "build30竖屏FM", "build30横屏FM封面流", "build30横屏资料库封面流",
 ]
 manifest_path = directory / "manifest.json"
 if not manifest_path.is_file():
