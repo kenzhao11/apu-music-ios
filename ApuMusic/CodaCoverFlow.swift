@@ -311,7 +311,9 @@ struct CodaCoverFlowView: View {
                     )
                 }
                 if !items.isEmpty {
-                    caption(for: items[min(max(0, currentIndex), items.count - 1)])
+                    let captionIndex = focusID.flatMap { id in items.firstIndex(where: { $0.id == id }) }
+                        ?? min(max(0, currentIndex), items.count - 1)
+                    caption(for: items[captionIndex])
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -322,7 +324,9 @@ struct CodaCoverFlowView: View {
         .onAppear { syncTracker() }
         .onChange(of: items.count) { _ in syncTracker(animated: focusID != nil && !reduceMotion) }
         .onChange(of: items.map(\.id)) { _ in syncTracker(animated: focusID != nil && !reduceMotion) }
-        .onChange(of: focusID) { _ in syncTracker(animated: !reduceMotion) }
+        .onChange(of: focusID) { newFocusID in
+            syncTracker(focusID: newFocusID, animated: !reduceMotion)
+        }
     }
 
     private func logAppearance(size: CGSize) {
@@ -428,6 +432,10 @@ struct CodaCoverFlowView: View {
     }
 
     private func syncTracker(animated: Bool = false) {
+        syncTracker(focusID: focusID, animated: animated)
+    }
+
+    private func syncTracker(focusID: String?, animated: Bool = false) {
         if items.isEmpty {
             currentIndex = 0
             feedbackIndex = 0
