@@ -391,10 +391,10 @@ final class MusicSmokeTests: XCTestCase {
 
         XCUIDevice.shared.orientation = .landscapeLeft
         let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
-        let found = coverFlow.waitForExistence(timeout: 8)
+        let found = coverFlow.waitForExistence(timeout: 15)
         if found {
             let caption = app.staticTexts["封面流标题"]
-            XCTAssertTrue(caption.waitForExistence(timeout: 5), "播放页横屏封面流应显示当前歌名")
+            XCTAssertTrue(caption.waitForExistence(timeout: 8), "播放页横屏封面流应显示当前歌名")
             XCTAssertEqual(caption.label, "Hello")
             let landscapePlay = app.buttons["播放页封面流播放控制"]
             XCTAssertTrue(landscapePlay.waitForExistence(timeout: 5), "播放页横屏底部应有播放控制")

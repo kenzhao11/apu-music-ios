@@ -111,8 +111,9 @@ struct MusicShell: View {
                     .padding(.bottom, 66).allowsHitTesting(false)
             }
         }
-        .fullScreenCover(isPresented: $playerPresented) {
+        .sheet(isPresented: $playerPresented) {
             NowPlayingScreen().environmentObject(player).accessibilityIdentifier("正在播放")
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .clearPresentationBackground()
         }
