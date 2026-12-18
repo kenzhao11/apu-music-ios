@@ -176,42 +176,49 @@ struct CodaLyricsScrollBounceModifier: ViewModifier {
 
 struct CodaLyricWordsLayout: Layout {
     var spacing: CGFloat = 0
+    var horizontalAlignment: HorizontalAlignment = .leading
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .greatestFiniteMagnitude
-        var x: CGFloat = 0
-        var y: CGFloat = 0
+    private func makeRows(width: CGFloat, subviews: Subviews) -> [(Range<Int>, CGFloat, CGFloat)] {
+        var rows: [(Range<Int>, CGFloat, CGFloat)] = []
+        var start = 0
+        var rowWidth: CGFloat = 0
         var rowHeight: CGFloat = 0
-        var widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > maxWidth + 0.5 {
-                x = 0
-                y += rowHeight
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            if index > start, rowWidth + spacing + size.width > width + 0.5 {
+                rows.append((start..<index, rowWidth, rowHeight))
+                start = index
+                rowWidth = 0
                 rowHeight = 0
             }
-            x += size.width + spacing
-            widest = max(widest, x - spacing)
+            rowWidth += (index == start ? 0 : spacing) + size.width
             rowHeight = max(rowHeight, size.height)
         }
-        let width = proposal.width.map { min($0, widest) } ?? widest
-        return CGSize(width: width, height: y + rowHeight)
+        if start < subviews.count { rows.append((start..<subviews.count, rowWidth, rowHeight)) }
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let maxWidth = proposal.width ?? subviews.reduce(CGFloat.zero) { $0 + $1.sizeThatFits(.unspecified).width }
+        let rows = makeRows(width: maxWidth, subviews: subviews)
+        return CGSize(width: horizontalAlignment == .center ? maxWidth : min(maxWidth, rows.map { $0.1 }.max() ?? 0),
+                      height: rows.reduce(CGFloat.zero) { $0 + $1.2 })
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
+        let rows = makeRows(width: bounds.width, subviews: subviews)
         var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX + 0.5 {
-                x = bounds.minX
-                y += rowHeight
-                rowHeight = 0
+        for (range, rowWidth, rowHeight) in rows {
+            var x = horizontalAlignment == .center
+                ? bounds.minX + max(0, (bounds.width - rowWidth) / 2)
+                : bounds.minX
+            for index in range {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
             }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+            y += rowHeight
         }
     }
 }

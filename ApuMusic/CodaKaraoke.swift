@@ -37,6 +37,32 @@ enum CodaKaraokeStyle {
     static let staggerDelay: Double = 0.03
     static let fontSize: CGFloat = 18
     static let translationFontSize: CGFloat = 15
+    static let lineAlignment: HorizontalAlignment = .center
+    static let textAlignment: TextAlignment = .center
+    static let scaleAnchor: UnitPoint = .center
+
+    static func centeredRowOrigins(widths: [CGFloat], containerWidth: CGFloat) -> [CGFloat] {
+        guard !widths.isEmpty else { return [] }
+        var origins = Array(repeating: CGFloat.zero, count: widths.count)
+        var start = 0
+        var rowWidth: CGFloat = 0
+        func flush(_ end: Int) {
+            guard end > start else { return }
+            var x = max(0, (containerWidth - rowWidth) / 2)
+            for i in start..<end {
+                origins[i] = x
+                x += widths[i]
+            }
+            start = end
+            rowWidth = 0
+        }
+        for i in widths.indices {
+            if i > start, rowWidth + widths[i] > containerWidth + 0.5 { flush(i) }
+            rowWidth += widths[i]
+        }
+        flush(widths.count)
+        return origins
+    }
 
     static func inactiveOpacity(distance: Int) -> Double {
         let d = max(1, distance)
@@ -262,12 +288,12 @@ struct CodaKaraokeActiveLineView: View {
     let reduceMotion: Bool
 
     var body: some View {
-        CodaLyricWordsLayout(spacing: 0) {
+        CodaLyricWordsLayout(spacing: 0, horizontalAlignment: .center) {
             ForEach(segments.glyphs) { glyph in
                 CodaKaraokeGlyphView(glyph: glyph, position: clock.position)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line.text.isEmpty ? "♪" : line.text)
         .accessibilityIdentifier("当前歌词行")
@@ -292,13 +318,14 @@ struct CodaKaraokeLineView: View {
     let animationKey: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: CodaKaraokeStyle.lineAlignment, spacing: 4) {
             if active {
                 if segments.glyphs.isEmpty {
                     Text(line.text.isEmpty ? "♪" : line.text)
                         .font(.system(size: CodaKaraokeStyle.fontSize, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(CodaKaraokeStyle.activeOpacity))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .multilineTextAlignment(CodaKaraokeStyle.textAlignment)
                         .accessibilityIdentifier("当前歌词行")
                         .accessibilityValue("0.00")
                 } else {
@@ -308,8 +335,8 @@ struct CodaKaraokeLineView: View {
                 Text(line.text.isEmpty ? "♪" : line.text)
                     .font(.system(size: CodaKaraokeStyle.fontSize, weight: .regular))
                     .foregroundStyle(Color.white.opacity(CodaKaraokeStyle.inactiveOpacity(distance: distance)))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(CodaKaraokeStyle.textAlignment)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(line.text.isEmpty ? "♪" : line.text)
                     .accessibilityIdentifier("歌词行-\(index)")
@@ -320,13 +347,13 @@ struct CodaKaraokeLineView: View {
                                   weight: active ? .medium : .regular))
                     .foregroundStyle(Color.white.opacity(active ? CodaKaraokeStyle.activeOpacity
                                                                : CodaKaraokeStyle.inactiveOpacity(distance: distance)))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(CodaKaraokeStyle.textAlignment)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .blur(radius: active ? 0 : CodaKaraokeStyle.inactiveBlur(distance: distance))
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .scaleEffect(active ? 1 : CodaKaraokeStyle.inactiveScale, anchor: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .scaleEffect(active ? 1 : CodaKaraokeStyle.inactiveScale, anchor: CodaKaraokeStyle.scaleAnchor)
         .blur(radius: active ? 0 : CodaKaraokeStyle.inactiveBlur(distance: distance))
         .animation(CodaKaraokeStyle.lineAnimation(distance: distance, reduceMotion: reduceMotion), value: animationKey)
     }

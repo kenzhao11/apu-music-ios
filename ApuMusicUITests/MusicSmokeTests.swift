@@ -288,6 +288,133 @@ final class MusicSmokeTests: XCTestCase {
         attach(app.screenshot(), name: "build24设置版本号")
     }
 
+    func testBuild25CenteredLyricsCardAndFullscreenAmbientBackground() {
+        openHelloFromSearch()
+        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
+        let lyrics = app.buttons["展开歌词"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 8), "播放页歌词卡应存在")
+        let cardFrame = CGRect(x: app.frame.minX,
+                               y: app.frame.minY + app.frame.height * 0.87,
+                               width: app.frame.width,
+                               height: app.frame.height * 0.13)
+        var cardShot = app.screenshot()
+        var cardBounds: CGRect?
+        for _ in 0..<25 {
+            cardShot = app.screenshot()
+            if let bounds = brightTextBounds(cardShot.image, region: cardFrame, screen: app.frame) {
+                cardBounds = bounds
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        attach(cardShot, name: "build25歌词卡居中")
+        XCTAssertNotNil(cardBounds, "歌词卡中没有找到可测量的白色歌词文字")
+        if let bounds = cardBounds {
+            let center = (bounds.minX + bounds.maxX) / 2
+            XCTAssertLessThan(abs(center - 0.5), 0.06,
+                              "播放页歌词卡文字应水平居中 center=\(center) bounds=\(bounds)")
+        }
+
+        lyrics.tap()
+        XCTAssertTrue(app.buttons["关闭歌词"].waitForExistence(timeout: 5))
+        let ambient = app.descendants(matching: .any)["CodaAmbientBackground"]
+        XCTAssertTrue(ambient.waitForExistence(timeout: 5), "全屏歌词应复用播放器的 CodaAmbientBackground")
+
+        let activeLine = app.descendants(matching: .any)["当前歌词行"]
+        XCTAssertTrue(activeLine.waitForExistence(timeout: 5), "全屏歌词应显示当前歌词行")
+        // The focused line sits at the 30% focus anchor; crop just that row so
+        // the header and other lines do not skew the horizontal center.
+        let fullRegion = CGRect(x: app.frame.minX,
+                                y: app.frame.minY + app.frame.height * 0.31,
+                                width: app.frame.width,
+                                height: app.frame.height * 0.04)
+        var first = app.screenshot()
+        var fullBounds: CGRect?
+        for _ in 0..<25 {
+            first = app.screenshot()
+            if let bounds = brightTextBounds(first.image, region: fullRegion, screen: app.frame) {
+                fullBounds = bounds
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        attach(first, name: "build25全屏歌词背景-1")
+        XCTAssertNotNil(fullBounds, "全屏歌词中没有找到可测量的白色歌词文字")
+        if let bounds = fullBounds {
+            let center = (bounds.minX + bounds.maxX) / 2
+            XCTAssertLessThan(abs(center - 0.5), 0.06,
+                              "全屏歌词文字应水平居中 center=\(center) bounds=\(bounds)")
+        }
+
+        Thread.sleep(forTimeInterval: 2.1)
+        let second = app.screenshot()
+        attach(second, name: "build25全屏歌词背景-2")
+        let points: [(CGFloat, CGFloat)] = [(0.02, 0.30), (0.98, 0.30), (0.02, 0.55),
+                                            (0.98, 0.55), (0.98, 0.80)]
+        let firstSamples = points.map { sampleRGB(first.image, nx: $0.0, ny: $0.1) }
+        let secondSamples = points.map { sampleRGB(second.image, nx: $0.0, ny: $0.1) }
+        let changed = zip(firstSamples, secondSamples).contains { pair in
+            let old = pair.0
+            let new = pair.1
+            return abs(old.r - new.r) + abs(old.g - new.g) + abs(old.b - new.b) >= 6
+        }
+        XCTAssertTrue(changed, "全屏歌词背景隔 2 秒应有流动变化 samples=\(firstSamples)/\(secondSamples)")
+    }
+
+    func testBuild25LibraryLandscapeRotationChangesGeometry() {
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 8))
+        app.buttons["我的收藏"].tap()
+        let page = app.descendants(matching: .any)["我的收藏页面"]
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+        let before = page.frame
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
+        let found = coverFlow.waitForExistence(timeout: 8)
+        if found {
+            XCTAssertTrue(app.staticTexts["封面流标题"].waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        attach(XCUIScreen.main.screenshot(), name: "build25横屏资料库封面流")
+        XCTAssertTrue(found, "支持方向时应跟随设备旋转并显示封面流；旋转前 frame=\(before)")
+    }
+
+    private func brightTextBounds(_ image: UIImage, region: CGRect, screen: CGRect) -> CGRect? {
+        guard let cg = image.cgImage, screen.width > 0, screen.height > 0 else { return nil }
+        let width = 320
+        let height = max(1, Int(CGFloat(width) * CGFloat(cg.height) / CGFloat(cg.width)))
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &pixels, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let nx0 = max(0, (region.minX - screen.minX) / screen.width)
+        let nx1 = min(1, (region.maxX - screen.minX) / screen.width)
+        let ny0 = max(0, (region.minY - screen.minY) / screen.height)
+        let ny1 = min(1, (region.maxY - screen.minY) / screen.height)
+        let xStart = max(0, Int(nx0 * CGFloat(width)))
+        let xEnd = min(width - 1, Int(nx1 * CGFloat(width)))
+        let yStart = max(0, Int(ny0 * CGFloat(height)))
+        let yEnd = min(height - 1, Int(ny1 * CGFloat(height)))
+        guard xStart <= xEnd, yStart <= yEnd else { return nil }
+        var minX = width, maxX = -1, count = 0
+        for y in yStart...yEnd {
+            let base = y * width * 4
+            for x in xStart...xEnd {
+                let offset = base + x * 4
+                if pixels[offset] > 160, pixels[offset + 1] > 160, pixels[offset + 2] > 160 {
+                    minX = min(minX, x)
+                    maxX = max(maxX, x)
+                    count += 1
+                }
+            }
+        }
+        guard maxX >= minX, count >= 8 else { return nil }
+        return CGRect(x: CGFloat(minX) / CGFloat(width), y: 0,
+                      width: CGFloat(maxX - minX) / CGFloat(width), height: 1)
+    }
+
     private func waitForLyricProgress(_ element: XCUIElement, timeout: TimeInterval) -> Double? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
