@@ -137,7 +137,7 @@ enum PlaybackResolver {
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200 else {
             logger.error("direct op.wiki create failed status=\(status, privacy: .public) code=\(MusicAPI.fmErrorCode(from: data) ?? "-", privacy: .public)")
-            throw URLError(.badServerResponse)
+            throw MusicAPI.httpPlaybackError(statusCode: status, data: data)
         }
         var task = try JSONDecoder().decode(PlaybackStatusResponse.self, from: data).task
         let deadline = ContinuousClock.now + .seconds(8)
@@ -158,8 +158,9 @@ enum PlaybackResolver {
             try await Task.sleep(for: .milliseconds(350))
             let (pollData, pollResponse) = try await URLSession.shared.data(
                 for: URLRequest(url: base.appendingPathComponent("api/v1/playbacks/\(task.id)"), timeoutInterval: 8))
-            guard (pollResponse as? HTTPURLResponse)?.statusCode == 200 else {
-                throw URLError(.badServerResponse)
+            let pollStatus = (pollResponse as? HTTPURLResponse)?.statusCode ?? -1
+            guard pollStatus == 200 else {
+                throw MusicAPI.httpPlaybackError(statusCode: pollStatus, data: pollData)
             }
             task = try JSONDecoder().decode(PlaybackStatusResponse.self, from: pollData).task
         }

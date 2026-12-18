@@ -1,5 +1,11 @@
 # iOS 已修复问题
 
+## FM HTTP timeout/temporary 语义（2026-12-18，分支 `fix/fm-robust-playback`）
+- 复现：`POST /api/v1/playbacks` 或直连 `music.op.wiki` 返回 HTTP 503，响应体为 `timeout=true`、`error_code=temporary` 或 `availability_status=temporary`；旧实现按状态码先抛 `badServerResponse`，FM 误判为解析失败并上报 `fm/fail`。
+- 根因：iOS `playbackResponse` 在解析错误体前直接处理 408/429/5xx；直连兜底的创建/轮询也只检查 200，丢失服务端暂态语义。
+- 修复：统一解析 HTTP 播放错误体；暂态/超时转 `URLError.timedOut`（保留不报 fail），`d1_quota_exceeded` 保留额度错误，`unplayable` 保留永久不可播，普通 4xx/5xx 仍是真失败；直连创建与轮询复用同一分类。重试一次后仍保留原错误，不伪装成普通失败。新增真实 `URLProtocol` 503 回归（timeout payload 不上报、普通 503 仍上报）。
+- 验证：测试先行 `6aa17c5`（需 CI 红测）；修复 `d5c1a7f` + `cbcf2da`，build28；CI run `50199133241`（最新提交的 workflow_dispatch，状态待完成）。大陆直连与 iOS 真机 20 首仍待 Ken/Hark 验收。
+
 ## build25：FM 误跳歌/卡顿（分支 `fix/fm-robust-playback`，基底 main `2b56f2f`）
 - 规则（与网页 fm.js 对齐）：①`armFmSoundWatchdog` 5 秒→15 秒，改为在 `installPlayer(item:)` 安装 AVPlayerItem 后才起算（解析时间不算），每 0.5 秒轮询 `loadedTimeRanges`，缓冲总时长增长就重置 15 秒计时不跳；超时只跳歌、不再上报 `fm/fail`。②`fmPrefetched`、普通 `prefetched`、`primedItems` 的 120 秒有效期全部改为 10 分钟（`FmPlaybackPolicy.prefetchTTL = .seconds(600)`）。③`item.preferredForwardBufferDuration` 3→0（安装与 primeItem 两处）。④`engine.automaticallyWaitsToMinimizeStalling` false→true。⑤解析仍优先走 kenmusic.kdns.fr Worker（`PlaybackResolver.prepare`），op.wiki 仅 Worker 失败时兜底；`fm/fail` 只报真失败——解析报错（resolve_failed / http_<4xx|5xx>）与 AVPlayerItem/audio error 中可判定的真错误（HTTP 4xx/5xx、明确不可播放），超时/断网/看门狗/缓冲不上报（`FmPlaybackPolicy.shouldReportFmFailure` / `shouldReportItemFailure`）。
 - 测试（先行 `a400f2b`，CI run **`50113141385`** 红：`cannot find 'FmPlaybackPolicy'/'FmWatchdogTracker' in scope`）：新增 `ApuMusicTests/FmPlaybackRobustnessTests.swift` 6 条（15 秒看门狗计时与 15 秒过期、loadedTimeRanges 增长重置/不增长过期、prefetchTTL=600s、buffer 配置 0/true、fm/fail 分类矩阵、item 错误分类）。修复 `86ea6f7`，build 号 24→25 `e173704`。既有测试未删、断言未改。
