@@ -1,6 +1,33 @@
 import XCTest
 @testable import ApuMusic
 
+/// 审核回归：真实 HTTP 503 响应体里的 timeout/temporary 语义必须保留，
+/// 不能在 playbackResponse 的状态码分支里先抛 badServerResponse。
+final class RetryableHTTPPlaybackStub: URLProtocol {
+    static var body = Data()
+    static var statusCode = 503
+    static var requestCount = 0
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.path.contains("/playbacks") == true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.requestCount += 1
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: Self.statusCode, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 /// FM 误跳歌/卡顿修复回归（与网页 fm.js 对齐）：
 /// 没声看门狗 15 秒且从 AVPlayerItem 创建后起算、加载进度增长就重置；
 /// 预取/已建 item 有效期 10 分钟；系统自动缓冲；只有真失败才上报 fm/fail。
@@ -106,6 +133,52 @@ final class FmPlaybackRobustnessTests: XCTestCase {
     func testTransientNetworkResolveMessageIsNotReported() {
         XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(
             PlaybackError.unavailable("网络连接不稳定，请稍后重试。")))
+    }
+
+    // 审核回归：真实 HTTP 503 + timeout=true 必须走可重试超时语义，不能上报 fm/fail。
+    func testHTTP503TimeoutPayloadIsRetryable() async throws {
+        RetryableHTTPPlaybackStub.statusCode = 503
+        RetryableHTTPPlaybackStub.body = Data(#"{"error_code":"temporary","timeout":true,"detail":"upstream timeout"}"#.utf8)
+        RetryableHTTPPlaybackStub.requestCount = 0
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RetryableHTTPPlaybackStub.self]
+        let original = MusicAPI.playbackSession
+        MusicAPI.playbackSession = URLSession(configuration: configuration)
+        defer { MusicAPI.playbackSession = original }
+
+        do {
+            _ = try await MusicAPI.createPlayback(
+                PlaybackRequest(platform: "tencent", query: "超时歌", selectedId: "1", quality: "high"),
+                timeoutInterval: 1)
+            XCTFail("503 timeout payload must fail as retryable timeout")
+        } catch {
+            XCTAssertEqual((error as NSError).domain, NSURLErrorDomain)
+            XCTAssertEqual((error as NSError).code, NSURLErrorTimedOut)
+            XCTAssertFalse(FmPlaybackPolicy.shouldReportResolveFailure(error))
+        }
+        XCTAssertEqual(RetryableHTTPPlaybackStub.requestCount, 2, "network retry remains bounded to one retry")
+    }
+
+    // 审核回归：真实 HTTP 503 普通错误仍是 HTTP 真失败，应保留上报语义。
+    func testHTTP503NonTimeoutPayloadRemainsRealFailure() async throws {
+        RetryableHTTPPlaybackStub.statusCode = 503
+        RetryableHTTPPlaybackStub.body = Data(#"{"error_code":"upstream_error","detail":"server error"}"#.utf8)
+        RetryableHTTPPlaybackStub.requestCount = 0
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RetryableHTTPPlaybackStub.self]
+        let original = MusicAPI.playbackSession
+        MusicAPI.playbackSession = URLSession(configuration: configuration)
+        defer { MusicAPI.playbackSession = original }
+
+        do {
+            _ = try await MusicAPI.createPlayback(
+                PlaybackRequest(platform: "tencent", query: "坏歌", selectedId: "1", quality: "high"),
+                timeoutInterval: 1)
+            XCTFail("ordinary 503 must fail")
+        } catch {
+            XCTAssertTrue(FmPlaybackPolicy.shouldReportResolveFailure(error))
+        }
+        XCTAssertEqual(RetryableHTTPPlaybackStub.requestCount, 2)
     }
 
     // 审核回归：30 秒起播硬截止也必须被 loadedTimeRanges 的增长重置。
