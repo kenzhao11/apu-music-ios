@@ -181,6 +181,7 @@ enum MusicAPI {
     private static func playbackResponse(for request: URLRequest, stage: String, session: URLSession = .shared) async throws -> PlaybackStatusResponse {
         let started = Date()
         var result: (Data, URLResponse)?
+        var lastError: Error?
         for attempt in 0...1 {
             do {
                 let response = try await session.data(for: request)
@@ -194,12 +195,15 @@ enum MusicAPI {
                 break
             } catch {
                 let nsError = error as NSError
+                lastError = error
                 logger.error("playbacks stage=\(stage, privacy: .public) attempt=\(attempt + 1, privacy: .public) error_domain=\(nsError.domain, privacy: .public) error_code=\(nsError.code, privacy: .public)")
                 guard attempt == 0, PlaybackFailure.isNetwork(error) else { throw error }
                 try await Task.sleep(for: .milliseconds(350))
             }
         }
-        guard let (data, response) = result, let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard let (data, response) = result, let http = response as? HTTPURLResponse else {
+            throw lastError ?? URLError(.badServerResponse)
+        }
         guard (200..<300).contains(http.statusCode) else {
             throw httpPlaybackError(statusCode: http.statusCode, data: data)
         }
