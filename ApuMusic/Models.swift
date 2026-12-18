@@ -188,10 +188,7 @@ enum MusicAPI {
                 logger.info("playbacks stage=\(stage, privacy: .public) attempt=\(attempt + 1, privacy: .public) status=\(status, privacy: .public) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
                 if let http = response.1 as? HTTPURLResponse,
                    [408, 429, 500, 502, 503, 504].contains(http.statusCode) {
-                    if fmErrorCode(from: response.0) == "d1_quota_exceeded" {
-                        throw NSError(domain: PlaybackFailure.quotaDomain, code: 503)
-                    }
-                    throw URLError(.badServerResponse)
+                    throw httpPlaybackError(statusCode: http.statusCode, data: response.0)
                 }
                 result = response
                 break
@@ -204,16 +201,7 @@ enum MusicAPI {
         }
         guard let (data, response) = result, let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(http.statusCode) else {
-            if [408, 429, 500, 502, 503, 504].contains(http.statusCode) {
-                throw URLError(.badServerResponse)
-            }
-            let payload = try? JSONDecoder().decode(PlaybackAPIError.self, from: data)
-            if payload?.timeout == true { throw URLError(.timedOut) }
-            if payload?.errorCode == "unplayable" && payload?.timeout != true {
-                throw PlaybackError.unplayable(payload?.detail ?? payload?.error ?? "此歌曲暂不可用")
-            }
-            throw PlaybackError.unavailable(PlaybackFailure.message(
-                URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: payload?.detail ?? payload?.error ?? ""])))
+            throw httpPlaybackError(statusCode: http.statusCode, data: data)
         }
         do {
             let decoded = try JSONDecoder().decode(PlaybackStatusResponse.self, from: data)
@@ -226,6 +214,24 @@ enum MusicAPI {
             throw PlaybackError.unavailable("服务器返回的播放信息无法读取。")
         }
     }
+
+    /// Preserve retryable semantics carried by an HTTP error body. The backend
+    /// can return 503 with timeout/temporary even though the transport status
+    /// itself is a server error; collapsing it to badServerResponse makes FM
+    /// report a healthy slow track as fm/fail.
+    static func httpPlaybackError(statusCode: Int, data: Data) -> Error {
+        let payload = try? JSONDecoder().decode(PlaybackAPIError.self, from: data)
+        if payload?.errorCode == "d1_quota_exceeded" {
+            return NSError(domain: PlaybackFailure.quotaDomain, code: statusCode)
+        }
+        if payload?.timeout == true || payload?.availabilityStatus == "temporary" || payload?.errorCode == "temporary" {
+            return URLError(.timedOut)
+        }
+        if payload?.errorCode == "unplayable" {
+            return PlaybackError.unplayable(payload?.detail ?? payload?.error ?? "此歌曲暂不可用")
+        }
+        return URLError(.badServerResponse)
+    }
 }
 
 private struct PlaybackAPIError: Decodable {
@@ -233,7 +239,12 @@ private struct PlaybackAPIError: Decodable {
     var error: String?
     var errorCode: String?
     var timeout: Bool?
-    enum CodingKeys: String, CodingKey { case detail, error, timeout; case errorCode = "error_code" }
+    var availabilityStatus: String?
+    enum CodingKeys: String, CodingKey {
+        case detail, error, timeout
+        case errorCode = "error_code"
+        case availabilityStatus = "availability_status"
+    }
 }
 
 enum PlaybackError: LocalizedError {
