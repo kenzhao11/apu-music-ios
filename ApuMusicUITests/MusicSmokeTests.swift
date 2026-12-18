@@ -320,10 +320,9 @@ final class MusicSmokeTests: XCTestCase {
         let ambient = app.descendants(matching: .any)["CodaAmbientBackground"]
         XCTAssertTrue(ambient.waitForExistence(timeout: 5), "全屏歌词应复用播放器的 CodaAmbientBackground")
 
-        let fullRegion = CGRect(x: app.frame.minX,
-                                y: app.frame.minY + app.frame.height * 0.18,
-                                width: app.frame.width,
-                                height: app.frame.height * 0.58)
+        let activeLine = app.descendants(matching: .any)["当前歌词行"]
+        XCTAssertTrue(activeLine.waitForExistence(timeout: 5), "全屏歌词应显示当前歌词行")
+        let fullRegion = activeLine.frame
         var first = app.screenshot()
         var fullBounds: CGRect?
         for _ in 0..<25 {
