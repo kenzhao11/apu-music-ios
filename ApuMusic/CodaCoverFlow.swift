@@ -213,9 +213,9 @@ struct CodaCoverFlowView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let screen = UIScreen.main.bounds.size
-            let landscapeWidth = max(screen.width, screen.height)
-            let landscapeHeight = min(screen.width, screen.height)
+            let screenSize = UIScreen.main.bounds.size
+            let landscapeWidth = max(screenSize.width, screenSize.height)
+            let landscapeHeight = min(screenSize.width, screenSize.height)
             let side = CodaCoverFlowSpec.centerSide(landscapeWidth: landscapeWidth, landscapeHeight: landscapeHeight)
             let reflection = CodaCoverFlowSpec.reflectionHeight(coverSide: side)
             let transition = CodaCoverFlowSpec.transitionDistance(coverSide: side)
@@ -223,10 +223,9 @@ struct CodaCoverFlowView: View {
             let centerX = proxy.size.width / 2
             let centerY = proxy.size.height * CodaCoverFlowSpec.centerYFraction
 
+            let backdrop: Color = transparentBackground ? .clear : .black
             ZStack {
-                if !transparentBackground {
-                    Color.black
-                }
+                backdrop
                 if items.isEmpty {
                     Text(emptyText)
                         .font(.system(size: 15))
@@ -316,21 +315,24 @@ struct CodaCoverFlowView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onAppear {
-                if let screen {
-                    let index = LandscapeCoverFlowSupport.focusIndex(itemIDs: items.map(\.id), focusID: focusID)
-                    CodaLog.logger.notice("\(LandscapeCoverFlowSupport.appearLog(screen: screen, items: items.count, index: index), privacy: .public)")
-                } else {
-                    CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public) size=\(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
-                }
-            }
+            .onAppear { logAppearance(size: proxy.size) }
         }
-        .background { if !transparentBackground { Color.black } }
+        .background(transparentBackground ? Color.clear : Color.black)
         .accessibilityIdentifier("CodaCoverFlow")
         .onAppear { syncTracker() }
         .onChange(of: items.count) { _ in syncTracker(animated: focusID != nil && !reduceMotion) }
         .onChange(of: items.map(\.id)) { _ in syncTracker(animated: focusID != nil && !reduceMotion) }
         .onChange(of: focusID) { _ in syncTracker(animated: !reduceMotion) }
+    }
+
+    private func logAppearance(size: CGSize) {
+        if let logScreen = screen {
+            let index = LandscapeCoverFlowSupport.focusIndex(itemIDs: items.map(\.id), focusID: focusID)
+            let line = LandscapeCoverFlowSupport.appearLog(screen: logScreen, items: items.count, index: index)
+            CodaLog.logger.notice("\(line, privacy: .public)")
+        } else {
+            CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public) size=\(size.width, privacy: .public)x\(size.height, privacy: .public)")
+        }
     }
 
     private func caption(for item: CodaCoverFlowItem) -> some View {
