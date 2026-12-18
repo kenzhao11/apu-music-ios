@@ -322,7 +322,12 @@ final class MusicSmokeTests: XCTestCase {
 
         let activeLine = app.descendants(matching: .any)["当前歌词行"]
         XCTAssertTrue(activeLine.waitForExistence(timeout: 5), "全屏歌词应显示当前歌词行")
-        let fullRegion = activeLine.frame
+        // The focused line sits at the 30% focus anchor; crop just that row so
+        // the header and other lines do not skew the horizontal center.
+        let fullRegion = CGRect(x: app.frame.minX,
+                                y: app.frame.minY + app.frame.height * 0.31,
+                                width: app.frame.width,
+                                height: app.frame.height * 0.04)
         var first = app.screenshot()
         var fullBounds: CGRect?
         for _ in 0..<25 {
