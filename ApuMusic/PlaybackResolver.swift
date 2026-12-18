@@ -108,6 +108,14 @@ enum PlaybackResolver {
         }
     }
 
+    /// 直连 op.wiki 兜底：上游任务自带 timeout/temporary 语义时保留为可重试
+    /// 超时错误，绝不降级成普通 `PlaybackError.unavailable("无法播放当前歌曲")`
+    /// （否则会被 fm/fail 当成坏歌上报）。
+    static func directFallbackFailure(for task: PlaybackTask) -> Error? {
+        guard task.isRetryableFailure else { return nil }
+        return URLError(.timedOut)
+    }
+
     /// 网页 fm.js 的直连兜底：我们 Worker 的解析失败时，直接请求上游
     /// music.op.wiki 建任务并轮询（selected_id 用源站 song id，不带 tmp--）。
     /// 8 秒预算，和 FM 的 Worker 路径一致。
@@ -129,7 +137,7 @@ enum PlaybackResolver {
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200 else {
             logger.error("direct op.wiki create failed status=\(status, privacy: .public) code=\(MusicAPI.fmErrorCode(from: data) ?? "-", privacy: .public)")
-            throw URLError(.badServerResponse)
+            throw MusicAPI.httpPlaybackError(statusCode: status, data: data)
         }
         var task = try JSONDecoder().decode(PlaybackStatusResponse.self, from: data).task
         let deadline = ContinuousClock.now + .seconds(8)
@@ -139,15 +147,25 @@ enum PlaybackResolver {
                 logger.info("direct op.wiki ready task=\(task.id, privacy: .private) url_host=\(url.host() ?? "-", privacy: .public) url_path=\(url.path(), privacy: .public)")
                 return PreparedPlayback(task: task, audioURL: url)
             }
-            if task.status == "failed" { break }
+            if let retryable = Self.directFallbackFailure(for: task) {
+                logger.error("direct op.wiki retryable task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) timeout=\(task.timeout ?? false, privacy: .public)")
+                throw retryable
+            }
+            if task.status == "failed" {
+                logger.error("direct op.wiki task failed task=\(task.id, privacy: .private)")
+                throw PlaybackError.unavailable("无法播放当前歌曲")
+            }
             try await Task.sleep(for: .milliseconds(350))
             let (pollData, pollResponse) = try await URLSession.shared.data(
                 for: URLRequest(url: base.appendingPathComponent("api/v1/playbacks/\(task.id)"), timeoutInterval: 8))
-            guard (pollResponse as? HTTPURLResponse)?.statusCode == 200 else { break }
+            let pollStatus = (pollResponse as? HTTPURLResponse)?.statusCode ?? -1
+            guard pollStatus == 200 else {
+                throw MusicAPI.httpPlaybackError(statusCode: pollStatus, data: pollData)
+            }
             task = try JSONDecoder().decode(PlaybackStatusResponse.self, from: pollData).task
         }
-        logger.error("direct op.wiki timeout/failed task=\(task.id, privacy: .private) state=\(task.status, privacy: .public)")
-        throw PlaybackError.unavailable("无法播放当前歌曲")
+        logger.error("direct op.wiki timeout task=\(task.id, privacy: .private) state=\(task.status, privacy: .public)")
+        throw URLError(.timedOut)
     }
 
     /// App.vue:330-380 `waitForReady`: `failed` is final; otherwise long-poll

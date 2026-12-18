@@ -50,9 +50,156 @@ final class PlaybackLyrics: ObservableObject {
     }
 }
 
+/// FM 播放健壮性策略（与网页 fm.js 对齐）：
+/// - 没声看门狗 15 秒，从 AVPlayerItem 创建/安装后起算（解析时间不算）；
+///   loadedTimeRanges 增长就重置，不跳。
+/// - 预取结果与已建 item 有效期 10 分钟（歌大多 4 分钟以上，120 秒会白丢）。
+/// - preferredForwardBufferDuration 归零、automaticallyWaitsToMinimizeStalling
+///   交给系统自动缓冲。
+/// - fm/fail 只报真失败（解析报错、audio error、HTTP 4xx/5xx）；慢/缓冲/超时不报。
+enum FmPlaybackPolicy {
+    enum FailureKind {
+        case resolveError
+        case audioError
+        case httpStatus(Int)
+        case timeout
+        case bufferStall
+        case noSoundWatchdog
+    }
+
+    static let soundWatchdogSeconds: TimeInterval = 15
+    static let watchdogDuration: Duration = .seconds(15)
+    static let startupTimeoutDuration: Duration = .seconds(30)
+    static let prefetchTTL: Duration = .seconds(600)
+    static let preferredForwardBufferDuration: TimeInterval = 0
+    static let automaticallyWaitsToMinimizeStalling = true
+
+    static func loadedSeconds(from ranges: [NSValue]) -> TimeInterval {
+        var total: TimeInterval = 0
+        for value in ranges {
+            let duration = value.timeRangeValue.duration.seconds
+            if duration.isFinite, duration > 0 { total += duration }
+        }
+        return total
+    }
+
+    static func shouldResetWatchdog(previousLoadedSeconds: Double, currentLoadedSeconds: Double) -> Bool {
+        currentLoadedSeconds > previousLoadedSeconds + 0.01
+    }
+
+    static func shouldReportFmFailure(_ kind: FailureKind) -> Bool {
+        switch kind {
+        case .resolveError, .audioError: return true
+        case .httpStatus(let code): return (400...599).contains(code)
+        case .timeout, .bufferStall, .noSoundWatchdog: return false
+        }
+    }
+
+    /// AVPlayerItem 的错误：超时/断网/连不上不算真失败；HTTP 4xx/5xx、URL 解码
+    /// 错误或明确不可播放的媒体错误（含 AVFoundation 解码/格式错误）才算 audio error 上报。
+    static func shouldReportItemFailure(_ error: Error) -> Bool {
+        if let playback = error as? PlaybackError {
+            if playback.isIncompletePreview { return false }
+            if playback.errorDescription?.contains("超时") == true { return false }
+            return playback.isUnplayable
+        }
+        let ns = error as NSError
+        if let status = ns.userInfo["HTTPStatusCode"] as? Int {
+            return (400...599).contains(status)
+        }
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                 NSURLErrorNotConnectedToInternet, NSURLErrorDNSLookupFailed, NSURLErrorCannotFindHost,
+                 NSURLErrorDataNotAllowed, NSURLErrorCancelled:
+                return false
+            case NSURLErrorBadServerResponse, NSURLErrorCannotDecodeContentData, NSURLErrorCannotDecodeRawData:
+                return true
+            default:
+                return false
+            }
+        }
+        if ns.domain == AVFoundationErrorDomain {
+            switch ns.code {
+            case AVError.Code.decodeFailed.rawValue,
+                 AVError.Code.decoderNotFound.rawValue,
+                 AVError.Code.decoderTemporarilyUnavailable.rawValue,
+                 AVError.Code.failedToLoadMediaData.rawValue,
+                 AVError.Code.fileFormatNotRecognized.rawValue,
+                 AVError.Code.fileFailedToParse.rawValue:
+                return true
+            default:
+                return false
+            }
+        }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error {
+            return shouldReportItemFailure(underlying)
+        }
+        return false
+    }
+
+    /// 解析错误：超时、连不上、临时未响应不算真失败（不报 fm/fail）；明确的
+    /// 解析失败/不可播放/HTTP 4xx/5xx 才报。
+    static func shouldReportResolveFailure(_ error: Error) -> Bool {
+        if let playback = error as? PlaybackError {
+            if playback.isUnplayable || playback.isIncompletePreview { return true }
+            let message = playback.errorDescription ?? ""
+            if message.contains("超时") || message.contains("暂时未响应") ||
+               message.contains("网络连接不稳定") { return false }
+            return true
+        }
+        let ns = error as NSError
+        if let status = ns.userInfo["HTTPStatusCode"] as? Int {
+            return (400...599).contains(status)
+        }
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                 NSURLErrorNotConnectedToInternet, NSURLErrorDNSLookupFailed, NSURLErrorCannotFindHost,
+                 NSURLErrorDataNotAllowed, NSURLErrorCancelled:
+                return false
+            case NSURLErrorBadServerResponse:
+                return true
+            default:
+                return false
+            }
+        }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error {
+            return shouldReportResolveFailure(underlying)
+        }
+        return true
+    }
+}
+
+/// 看门狗计时：起点是 item 安装时刻；loadedTimeRanges 增长时把 lastActivity
+/// 推到当前时刻（重新计 15 秒），不增长则继续倒计时。
+struct FmWatchdogTracker {
+    private(set) var lastActivity: ContinuousClock.Instant
+    private(set) var lastLoadedSeconds: Double
+    let timeout: Duration
+
+    init(now: ContinuousClock.Instant, loadedSeconds: Double, timeout: Duration = .seconds(15)) {
+        self.lastActivity = now
+        self.lastLoadedSeconds = loadedSeconds
+        self.timeout = timeout
+    }
+
+    @discardableResult
+    mutating func recordLoaded(_ seconds: Double, at now: ContinuousClock.Instant) -> Bool {
+        let grew = FmPlaybackPolicy.shouldResetWatchdog(previousLoadedSeconds: lastLoadedSeconds, currentLoadedSeconds: seconds)
+        lastLoadedSeconds = seconds
+        if grew { lastActivity = now }
+        return grew
+    }
+
+    func isExpired(at now: ContinuousClock.Instant) -> Bool {
+        lastActivity.duration(to: now) >= timeout
+    }
+}
+
 /// FM 无声看门狗的布防状态（与 Player.selection 对齐）：pause 会取消布防，
 /// play 只在「还没出声且本次选曲未布防」时重新布防——安装播放器时
-/// installPlayer 内部调 play 不得重置点播起算的 5 秒期限。
+/// installPlayer 内部调 play 不得重置 item 安装时起算的 15 秒期限。
 struct FmSoundWatchdogState: Equatable {
     private(set) var armedSelection: UUID?
     mutating func arm(_ selection: UUID) { armedSelection = selection }
@@ -65,7 +212,7 @@ struct FmSoundWatchdogState: Equatable {
 }
 
 /// 历史两段式状态机（build16–20）：build21 起 FM 看门狗 5 秒没声直接跳歌
-/// （见 Player.armFmSoundWatchdog，真机降档重解析期间无兜底出现 12 秒未跳）。
+/// （见 Player.armFmSoundWatchdog，build25 起改为 15 秒并只在真失败时上报）。
 /// 本状态机保留钉住计数语义，不再驱动播放路径。
 struct FmDowngradeState: Equatable {
     enum TimeoutAction: Equatable { case downgrade, skip }
@@ -496,24 +643,33 @@ final class Player: ObservableObject {
         beginFmRound(avoidingFirstID: current?.id)
     }
 
-    /// 5 秒没出声就上报失败并跳过（从点播起算，解析时间也算在内）。
+    /// 15 秒没声/没新数据才跳过：从 AVPlayerItem 安装（创建）后起算，解析
+    /// 时间不算；loadedTimeRanges 有增长就重置计时，不跳。超时不报 fm/fail
+    /// （慢/缓冲不是坏歌，避免好歌被服务器踢出池子）。
     private func armFmSoundWatchdog(selection selected: UUID, track: Track) {
         fmSoundWatchdog?.cancel()
         guard fmActive else { fmWatchdogState.cancel(); return }
         fmWatchdogState.arm(selected)
+        let item = engine?.currentItem
+        let initialLoaded = FmPlaybackPolicy.loadedSeconds(from: item?.loadedTimeRanges ?? [])
         fmSoundWatchdog = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled, let self, self.selection == selected,
-                  self.fmActive, self.current?.id == track.id,
-                  !self.startedPlaying else { return }
-            self.fmWatchdogState.consume(selected)
-            // build21（Hark 真机）：旧两段式第一步降档重解析期间没有看门狗兜底，
-            // 真机出现建 item 后 12 秒没就绪、没声音、也不跳歌。改为 5 秒没声
-            // 直接上报并跳下一首——跳歌动作本身就是最快的恢复。
-            Self.logger.error("FM watchdog: 5s no sound, skipping track=\(track.id, privacy: .private)")
-            self.playbackMessage = "5 秒没出声，已跳过"
-            self.reportFmFailure(track, reason: "no_sound_5s")
-            self.advanceFm()
+            var tracker = FmWatchdogTracker(now: .now, loadedSeconds: initialLoaded)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, self.selection == selected,
+                      self.fmActive, self.current?.id == track.id,
+                      !self.startedPlaying, let item, self.engine?.currentItem === item else { return }
+                let now = ContinuousClock.now
+                let loaded = FmPlaybackPolicy.loadedSeconds(from: item.loadedTimeRanges)
+                tracker.recordLoaded(loaded, at: now)
+                if tracker.isExpired(at: now) {
+                    self.fmWatchdogState.consume(selected)
+                    Self.logger.error("FM watchdog: 15s no sound/data, skipping track=\(track.id, privacy: .private)")
+                    self.playbackMessage = "15 秒没出声，已跳过"
+                    self.advanceFm()
+                    return
+                }
+            }
         }
     }
 
@@ -537,7 +693,7 @@ final class Player: ObservableObject {
             let track = playbackQueue.tracks[candidateIndex]
             guard track.canPlay, !isUnavailable(track) else { continue }
             let key = Self.cacheKey(track: track)
-            if let cached = fmPrefetched[key], cached.time.duration(to: .now) < .seconds(120), !shouldDiscardFmPrefetchedPlayback(cached.playback) { continue }
+            if let cached = fmPrefetched[key], cached.time.duration(to: .now) < FmPlaybackPolicy.prefetchTTL, !shouldDiscardFmPrefetchedPlayback(cached.playback) { continue }
             if let cached = prefetched, cached.key == key { continue }
             guard !fmPrefetchInFlight.contains(key) else { continue }
             fmPrefetchInFlight.insert(key)
@@ -589,7 +745,6 @@ final class Player: ObservableObject {
         lockScreenArtwork = nil
         updateLockScreen()
         loadLyrics(track, selection: selected)
-        armFmSoundWatchdog(selection: selected, track: track)
         artworkRequest = Task { [weak self] in await self?.loadLockScreenArtwork(for: track, selection: selected) }
         if let local = DownloadStore.localURL(for: track) {
             installPlayer(source: local)
@@ -638,9 +793,9 @@ final class Player: ObservableObject {
                         prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track)
                     }
                 } else if self.fmActive, !forceEphemeral, let cached = self.fmPrefetched.removeValue(forKey: key),
-                   cached.time.duration(to: .now) < .seconds(120) {
+                   cached.time.duration(to: .now) < FmPlaybackPolicy.prefetchTTL {
                     prepared = cached.playback
-                } else if let cached = prefetched, !forceEphemeral, cached.key == key, cached.time.duration(to: .now) < .seconds(120) {
+                } else if let cached = prefetched, !forceEphemeral, cached.key == key, cached.time.duration(to: .now) < FmPlaybackPolicy.prefetchTTL {
                     prefetched = nil
                     prepared = cached.playback
                 } else if self.fmActive {
@@ -664,6 +819,14 @@ final class Player: ObservableObject {
                 guard !Task.isCancelled, self.selection == selected else { return }
                 let nsError = error as NSError
                 Self.logger.error("Playback preparation failed stage=prepare domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)")
+                if self.fmActive, let current = self.current,
+                   FmPlaybackPolicy.shouldReportResolveFailure(error) {
+                    // 只有解析报错/HTTP 4xx/5xx 才上报；超时/连不上不算坏歌。
+                    let status = nsError.userInfo["HTTPStatusCode"] as? Int
+                    let reason: String
+                    if let status, (400...599).contains(status) { reason = "http_\(status)" } else { reason = "resolve_failed" }
+                    self.reportFmFailure(current, reason: reason)
+                }
                 self.reportPlaybackFailure(error)
             }
         }
@@ -704,9 +867,9 @@ final class Player: ObservableObject {
         currentQualityLabel = PlaybackQualityBadge.label(
             format: prepared.task.format, bitrate: prepared.task.bitrate, tier: requestedTier)
         // build21: 预取时已提前建好并加载的 item 直接换上，切歌只换 item；
-        // 预取超过 120 秒的老 item（签名 URL 可能已过期）丢弃不用。
+        // 预取超过 10 分钟的老 item（签名 URL 可能已过期）丢弃不用。
         if let current, let primed = primedItems.removeValue(forKey: Self.cacheKey(track: current)),
-           primed.time.duration(to: .now) < .seconds(120) {
+           primed.time.duration(to: .now) < FmPlaybackPolicy.prefetchTTL {
             installPlayer(item: primed.item)
             return
         }
@@ -715,14 +878,18 @@ final class Player: ObservableObject {
 
     private func installPlayer(source: URL) {
         let item = AVPlayerItem(url: source)
-        item.preferredForwardBufferDuration = 3
+        item.preferredForwardBufferDuration = FmPlaybackPolicy.preferredForwardBufferDuration
         installPlayer(item: item)
     }
 
     private func installPlayer(item: AVPlayerItem) {
         let engine = AVPlayer(playerItem: item)
-        engine.automaticallyWaitsToMinimizeStalling = false
+        engine.automaticallyWaitsToMinimizeStalling = FmPlaybackPolicy.automaticallyWaitsToMinimizeStalling
         self.engine = engine
+        // 看门狗从 AVPlayerItem 创建/安装后才开始计时（解析时间不算）。
+        if fmActive, wantsPlayback, let current {
+            armFmSoundWatchdog(selection: selection, track: current)
+        }
         engine.volume = volume
         startedPlaying = false
         completenessVerified = false
@@ -797,11 +964,24 @@ final class Player: ObservableObject {
         } else {
             playbackMessage = ""
         }
-        startupTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(30))
-            guard !Task.isCancelled, let self, self.wantsPlayback, !self.startedPlaying else { return }
-            Self.logger.error("playback queue stage=startup-deadline seconds=30")
-            self.handleItemFailure(item, error: PlaybackError.unavailable("读取音频超时。"))
+        // 30 秒起播截止也遵守加载进度保护：loadedTimeRanges 每次增长都重置，
+        // 持续进来的慢流不会被硬截止杀掉。
+        startupTimeout = Task { [weak self, weak item] in
+            let initialLoaded = FmPlaybackPolicy.loadedSeconds(from: item?.loadedTimeRanges ?? [])
+            var tracker = FmWatchdogTracker(now: .now, loadedSeconds: initialLoaded,
+                                            timeout: FmPlaybackPolicy.startupTimeoutDuration)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, let item, self.engine?.currentItem === item,
+                      self.wantsPlayback, !self.startedPlaying else { return }
+                let now = ContinuousClock.now
+                let loaded = FmPlaybackPolicy.loadedSeconds(from: item.loadedTimeRanges)
+                tracker.recordLoaded(loaded, at: now)
+                guard tracker.isExpired(at: now) else { continue }
+                Self.logger.error("playback queue stage=startup-deadline seconds=30")
+                self.handleItemFailure(item, error: PlaybackError.unavailable("读取音频超时。"))
+                return
+            }
         }
     }
 
@@ -865,6 +1045,9 @@ final class Player: ObservableObject {
             resolveAudio(for: current, selection: selection, forceEphemeral: forceEphemeral)
             return
         }
+        if fmActive, let current, FmPlaybackPolicy.shouldReportItemFailure(failure) {
+            reportFmFailure(current, reason: "audio_error")
+        }
         reportPlaybackFailure(failure, skipToNext: true)
     }
 
@@ -899,9 +1082,8 @@ final class Player: ObservableObject {
             playbackMessage = "无法播放当前歌曲"
         }
         Self.logger.error("Playback failed: \(String(reflecting: error as NSError), privacy: .private)")
-        if fmActive, let current, definitive || skipToNext {
-            reportFmFailure(current, reason: definitive ? "unplayable" : "playback_failed")
-        }
+        // 慢/缓冲/超时不在这里上报 fm/fail；真失败已在解析失败或
+        // audio error 分支按 FmPlaybackPolicy 上报。
         updateLockScreen()
         if definitive {
             if let current {
@@ -1100,7 +1282,7 @@ final class Player: ObservableObject {
               next.id != current?.id, !isUnavailable(next) else { return }
         guard prefetchTrackID != next.id else { return }
         let key = Self.cacheKey(track: next)
-        if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < .seconds(120), !shouldDiscardPrefetchedPlayback(cached.playback) { return }
+        if let cached = prefetched, cached.key == key, cached.time.duration(to: .now) < FmPlaybackPolicy.prefetchTTL, !shouldDiscardPrefetchedPlayback(cached.playback) { return }
         prefetchTask?.cancel()
         prefetchTrackID = next.id
         prefetchTask = Task { [weak self] in
@@ -1118,9 +1300,9 @@ final class Player: ObservableObject {
     /// 挂当前音效——下一首切歌时只换 item（install 里优先取 primedItems），
     /// 不等到用户点下一首才建 item（YouTube 等慢源最受益）。
     private func primeItem(_ prepared: PreparedPlayback, key: String) {
-        if let existing = primedItems[key], existing.time.duration(to: .now) < .seconds(120) { return }
+        if let existing = primedItems[key], existing.time.duration(to: .now) < FmPlaybackPolicy.prefetchTTL { return }
         let item = AVPlayerItem(url: prepared.audioURL)
-        item.preferredForwardBufferDuration = 3
+        item.preferredForwardBufferDuration = FmPlaybackPolicy.preferredForwardBufferDuration
         primedItems[key] = (item, .now)
         Task { [weak item] in
             guard let item else { return }

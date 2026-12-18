@@ -1,5 +1,26 @@
 # iOS 已修复问题
 
+## FM HTTP timeout/temporary 语义（2026-12-18，分支 `fix/fm-robust-playback`）
+- 复现：`POST /api/v1/playbacks` 或直连 `music.op.wiki` 返回 HTTP 503，响应体为 `timeout=true`、`error_code=temporary` 或 `availability_status=temporary`；旧实现按状态码先抛 `badServerResponse`，FM 误判为解析失败并上报 `fm/fail`。
+- 根因：iOS `playbackResponse` 在解析错误体前直接处理 408/429/5xx；直连兜底的创建/轮询也只检查 200，丢失服务端暂态语义。
+- 修复：统一解析 HTTP 播放错误体；暂态/超时转 `URLError.timedOut`（保留不报 fail），`d1_quota_exceeded` 保留额度错误，`unplayable` 保留永久不可播，普通 4xx/5xx 仍是真失败；直连创建与轮询复用同一分类。重试一次后仍保留原错误，不伪装成普通失败。新增真实 `URLProtocol` 503 回归（timeout payload 不上报、普通 503 仍上报）。
+- 验证：测试先行 `6aa17c5`（需 CI 红测）；修复 `d5c1a7f` + `cbcf2da`，build28；CI run `50199133241`（最新提交的 workflow_dispatch，状态待完成）。大陆直连与 iOS 真机 20 首仍待 Ken/Hark 验收。
+
+## build25：FM 误跳歌/卡顿（分支 `fix/fm-robust-playback`，基底 main `2b56f2f`）
+- 规则（与网页 fm.js 对齐）：①`armFmSoundWatchdog` 5 秒→15 秒，改为在 `installPlayer(item:)` 安装 AVPlayerItem 后才起算（解析时间不算），每 0.5 秒轮询 `loadedTimeRanges`，缓冲总时长增长就重置 15 秒计时不跳；超时只跳歌、不再上报 `fm/fail`。②`fmPrefetched`、普通 `prefetched`、`primedItems` 的 120 秒有效期全部改为 10 分钟（`FmPlaybackPolicy.prefetchTTL = .seconds(600)`）。③`item.preferredForwardBufferDuration` 3→0（安装与 primeItem 两处）。④`engine.automaticallyWaitsToMinimizeStalling` false→true。⑤解析仍优先走 kenmusic.kdns.fr Worker（`PlaybackResolver.prepare`），op.wiki 仅 Worker 失败时兜底；`fm/fail` 只报真失败——解析报错（resolve_failed / http_<4xx|5xx>）与 AVPlayerItem/audio error 中可判定的真错误（HTTP 4xx/5xx、明确不可播放），超时/断网/看门狗/缓冲不上报（`FmPlaybackPolicy.shouldReportFmFailure` / `shouldReportItemFailure`）。
+- 测试（先行 `a400f2b`，CI run **`50113141385`** 红：`cannot find 'FmPlaybackPolicy'/'FmWatchdogTracker' in scope`）：新增 `ApuMusicTests/FmPlaybackRobustnessTests.swift` 6 条（15 秒看门狗计时与 15 秒过期、loadedTimeRanges 增长重置/不增长过期、prefetchTTL=600s、buffer 配置 0/true、fm/fail 分类矩阵、item 错误分类）。修复 `86ea6f7`，build 号 24→25 `e173704`。既有测试未删、断言未改。
+- 验证：CI run **`50116391667`**（`e173704`，workflow_dispatch）**success**：单元 133 条（含新增 6 条）+ UI 冒烟 11 条 = **144 条 0 失败 0 跳过**（`** TEST SUCCEEDED **`），必填截图校验通过，Release 设备编译与打包通过，产物 artifact `ApuMusic-0.1.0-build25-unsigned`（3,340,813 字节，包内 build25）。
+- 未验证/边界：本机 Windows 无 Xcode，模拟器测试以 CI 为准；新 build25 IPA 安装后连播 20 首、真实出声与缓冲体验待 Ken/Hark 真机验收。未合 main、未上生产（preview 部署不涉及 iOS）。
+
+### 审核返修：build25 初审 4 项不通过（审核开发二，2026-12-18）
+
+- 逐条修复（分支 `fix/fm-robust-playback`，未合 main）：①解析超时不再误报 `fm/fail`——新增 `FmPlaybackPolicy.shouldReportResolveFailure`，`URLError.timedOut`、断网/连不上、`PlaybackError.unavailable("当前音源暂时未响应")` 一律不报；直连 op.wiki 的 8 秒轮询超时改抛 `URLError(.timedOut)`，轮询 HTTP 非 2xx 抛 `URLError(.badServerResponse)`（真 HTTP 失败照报）；`Player.prepareCurrent` 的解析 catch 调用该判定。②30 秒起播硬截止不再绕过缓冲保护——`FmWatchdogTracker` 支持传入 `timeout`，`startupTimeout` 改为 0.5 秒轮询 `loadedTimeRanges`，增长就把 30 秒截止重置，只有 30 秒无新数据才判失败。③明确的音频解码错误不再被默认分支吞掉——`shouldReportItemFailure` 增列 `NSURLErrorCannotDecodeContentData/CannotDecodeRawData` 与 AVFoundationErrorDomain 的 decode/decoderNotFound/format/parse/failedToLoadMediaData；未知 AVFoundation 错误仍不报。④网页端同步修了解析超时上报和缓冲重试真失败漏报（见网页仓 `REGRESSIONS.md`）。
+- 测试：新增 3 条 XCTest（明确解码错误上报、`shouldReportResolveFailure` 超时/真失败矩阵、30 秒截止按加载进度重置），提交 `cab5db2` 先行，CI run **`50122537930`** failure（`FmPlaybackPolicy has no member shouldReportResolveFailure/startupTimeoutDuration`，预期红）；修复 `8bb63ed`，build 号 25→26 `67851f4`。旧测试、旧断言未删未改。
+- CI 证据：`macos-15`（arm64）runner 连续两次排队 15 分钟后被 GitHub 取消（run `50124318564`、`50127566946`，无构建步骤，非代码失败）；改用临时分支 `ci/fm-review-intel` 仅把 runner 标签换成 `macos-15-intel`（产品代码与 `67851f4` 相同）：run **`50130711162`** 单元+UI 共 **147 条 0 失败 0 跳过**（`** TEST SUCCEEDED **`、11 条 UI 冒烟与必填截图全过），但 Intel runner 在 Release 打包阶段触发 30 分钟 job 上限被取消；同提交 run **`50137264877`** success（Release 编译+打包 2m30s，artifact `ApuMusic-0.1.0-build26-unsigned-package-only`，IPA `ApuMusic-0.1.0-build26-unsigned.ipa`，上传 3,394,126 字节）。三段证据合起来覆盖测试、打包；待复审通过后合 main 再按规矩跑正式 main CI。
+- 审核二轮返修（审核开发二指出 2 项）：①保留后端任务 `timeout=true`、`availability_status=temporary`、`status=retryable`、`error_code=temporary` 语义：`PlaybackResolver.directFallbackFailure(for:)` 将直连兜底中的可重试任务转换为 `URLError(.timedOut)`，不再降级成可上报的普通 `PlaybackError.unavailable`；Worker 端错误响应 `timeout=true` 也保留超时语义。②直连轮询 HTTP 非 2xx 立即抛 `URLError(.badServerResponse)`，不再等本地截止后误判为超时。新增 `FmPlaybackRobustnessTests` 回归覆盖 timeout/temporary/retryable payload，既有测试与断言未删未改。
+- 测试与 CI：网页对应增测 `00fc4ba`、修复 `3bdc723`，全量 **223/223**；iOS 修复提交 `d7ae186`，build 26→27，临时 Intel 分支合并提交 `155f041`。CI run **`50141202550` success**：138 个单元测试 0 失败 0 跳过；run **`50141221571` success**：Release 编译及 build27 unsigned IPA 打包完成，artifact `ApuMusic-0.1.0-build27-unsigned-package-only`，上传 3,395,261 字节。修复分支仍未合 main、未部署生产。
+- 未验证：本机 Windows 无 Xcode；大陆直连 20 首与 build27 真机连播待新包安装后验收。
+
 ## build24 返修：Coda 三项重做（分支 `feat/coda-effects`，审核通过，已合 main 并升 build24）
 - 真机 build23 验收失败（背景纯黑、歌词卡旧 fallback 色、无逐字填充）；按 Ken 2026-12-17 定稿重做，不复制 Coda 源码：
   - 播放页流动背景：`CodaMetalBackground.swift` 用 `CAMetalLayer + CADisplayLink`（首选 30fps，渲染缩放≤2x）绘制封面纹理；`CodaBackgroundTextureCache` 后台把封面缩到长边 320px、CIGaussianBlur σ=14 并按 URL LRU 缓存 16 条；shader 绘制铺满慢旋底图 + 2 层反向旋转/偏移/羽化封面 + 中心放大封面及正弦褶皱/摇摆；saturation=1.6、brightness=0.73、max=0.7、底部/四角压暗、抖动噪点、旧/新纹理 shader 0.8s 交叉淡化；暂停/切后台/减弱动态停帧静止；sheet 加 `.presentationBackground(.clear)` 并使用 `in.position` 抖动、消除 `gl_FragCoord` 辅助函数编译错误、首帧日志需在真实尺寸（≥2pt）时打。
