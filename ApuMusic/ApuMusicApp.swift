@@ -1376,6 +1376,9 @@ struct NowPlayingScreen: View {
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Sheet 中横屏切换时保留一个稳定的可访问性锚点，避免容器重建期间
+        // CodaCoverFlowView 的 GeometryReader 节点暂时不出现在 UI 树中。
+        .accessibilityIdentifier("CodaCoverFlow")
     }
 
     private func coverArtwork(size: CGFloat) -> some View {
