@@ -12,6 +12,7 @@ final class FmOriginStub: URLProtocol {
 
     static var recorded: [Recorded] = []
     static var responseBody = Data(#"{"ok":true,"accepted":1}"#.utf8)
+    static var statusCode = 200
 
     override class func canInit(with request: URLRequest) -> Bool {
         request.url?.path.contains("/api/v1/fm/") == true
@@ -39,7 +40,7 @@ final class FmOriginStub: URLProtocol {
         Self.recorded.append(.init(
             path: url.path, host: url.host ?? "",
             origin: request.value(forHTTPHeaderField: "Origin"), body: body))
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+        let response = HTTPURLResponse(url: url, statusCode: Self.statusCode, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Self.responseBody)
@@ -329,6 +330,195 @@ final class Build30DiscoverTests: XCTestCase {
         }
         XCTAssertEqual(batches, [[event]], "Wi-Fi 恢复后应补发本地队列，实际批次：\(batches)")
         XCTAssertTrue(queue.pending.isEmpty)
+    }
+
+    // MARK: - 审查返修：事件队列永久/暂时错误、本地校验、300 上限
+
+    @MainActor
+    func testFmEventQueueDropsPermanent400BatchAndContinues() async {
+        let suite = "fmEventQueuePermanent400.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var attempts = 0
+        var delivered: [[FmPlayEvent]] = []
+        let queue = FmEventQueue(defaults: defaults) { batch in
+            attempts += 1
+            if attempts == 1 { throw FmEventsHTTPError(statusCode: 400) }
+            delivered.append(batch)
+        }
+        let events = (0..<25).map { FmPlayEvent(spotifyID: "event-\($0)", event: .started) }
+        events.forEach { queue.enqueue($0) }
+        await queue.flush()
+        XCTAssertEqual(attempts, 2, "第一批 400 应被丢弃并继续发第二批")
+        XCTAssertEqual(delivered, [Array(events[20...])])
+        XCTAssertTrue(queue.pending.isEmpty)
+    }
+
+    @MainActor
+    func testFmEventQueueDropsAllPermanentHTTPErrors() async {
+        for status in [400, 404, 413, 422] {
+            let suite = "fmEventQueuePermanent\(status).\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let queue = FmEventQueue(defaults: defaults) { _ in
+                throw FmEventsHTTPError(statusCode: status)
+            }
+            queue.enqueue(FmPlayEvent(spotifyID: "bad-\(status)", event: .started))
+            await queue.flush()
+            XCTAssertTrue(queue.pending.isEmpty, "\(status) 是永久错误，应丢弃本批")
+        }
+    }
+
+    @MainActor
+    func testFmEventQueueRetainsBatchOnTemporaryHTTPErrors() async {
+        for status in [403, 429, 500, 503] {
+            let suite = "fmEventQueueTemporary\(status).\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            var attempts = 0
+            let queue = FmEventQueue(defaults: defaults) { _ in
+                attempts += 1
+                throw FmEventsHTTPError(statusCode: status)
+            }
+            let event = FmPlayEvent(spotifyID: "retry-\(status)", event: .started)
+            queue.enqueue(event)
+            await queue.flush()
+            XCTAssertEqual(attempts, 1)
+            XCTAssertEqual(queue.pending, [event], "\(status) 是暂时错误，应保留队列等下次补发")
+        }
+    }
+
+    func testSendFmEventsCarriesHTTPStatusCodeInError() async {
+        FmOriginStub.recorded = []
+        FmOriginStub.statusCode = 400
+        defer {
+            FmOriginStub.statusCode = 200
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FmOriginStub.self]
+        let original = MusicAPI.apiSession
+        MusicAPI.apiSession = URLSession(configuration: configuration)
+        defer { MusicAPI.apiSession = original }
+
+        do {
+            try await MusicAPI.sendFmEvents([FmPlayEvent(spotifyID: "bad", event: .started)])
+            XCTFail("HTTP 400 应抛错")
+        } catch let error as FmEventsHTTPError {
+            XCTAssertEqual(error.statusCode, 400)
+        } catch {
+            XCTFail("sendFmEvents 应把 HTTP 状态码带出来，实际：\(error)")
+        }
+    }
+
+    @MainActor
+    func testFmEventQueueRejectsInvalidEventsAndKeepsNewest300() {
+        let suite = "fmEventQueueValidation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = FmEventQueue(defaults: defaults) { _ in }
+        queue.enqueue(FmPlayEvent(spotifyID: "", event: .started))
+        queue.enqueue(FmPlayEvent(spotifyID: "   ", event: .started))
+        queue.enqueue(FmPlayEvent(spotifyID: "tmp--tencent--src", event: .started))
+        queue.enqueue(FmPlayEvent(spotifyID: "valid", event: .completed))
+        queue.enqueue(FmPlayEvent(spotifyID: "valid-skip", event: .manualSkipEarly))
+        XCTAssertEqual(queue.pending, [
+            FmPlayEvent(spotifyID: "valid", event: .completed),
+            FmPlayEvent(spotifyID: "valid-skip", event: .manualSkipEarly)
+        ])
+
+        let capSuite = "fmEventQueueCap.\(UUID().uuidString)"
+        let capDefaults = UserDefaults(suiteName: capSuite)!
+        defer { capDefaults.removePersistentDomain(forName: capSuite) }
+        let capped = FmEventQueue(defaults: capDefaults) { _ in }
+        for i in 0..<310 {
+            capped.enqueue(FmPlayEvent(spotifyID: "cap-\(i)", event: .started))
+        }
+        XCTAssertEqual(capped.pending.count, 300)
+        XCTAssertEqual(capped.pending.first?.spotifyID, "cap-10")
+        XCTAssertEqual(capped.pending.last?.spotifyID, "cap-309")
+        XCTAssertEqual(FmEventQueue(defaults: capDefaults) { _ in }.pending.count, 300)
+    }
+
+    // MARK: - 审查返修：started 成功后本地周唱片更新
+
+    @MainActor
+    func testDeliveredStartedMarksWeeklyRowHeardAndIncrementsCount() async throws {
+        let suite = "fmWeeklyLocalMark.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tracks = [
+            weeklyTrack(id: "w0", platform: "tencent", sourceID: "s0"),
+            weeklyTrack(id: "w1", platform: "", sourceID: "s1"),
+            weeklyTrack(id: "w2", platform: "tencent", sourceID: "s2")
+        ]
+        let entry = FmWeeklyEntry(
+            week: "2026-12-14", title: "T", trackIDs: tracks.map(\.spotifyID),
+            covers: nil, coverURL: nil, progressIndex: 0, heardCount: 0,
+            heardFlags: [false, false, false], completed: false, completedAt: nil,
+            total: 3, isCurrent: true, tracks: tracks)
+        FmWeeklyCache.save(FmWeeklyResponse(week: "2026-12-14", current: entry, weeks: []),
+                           defaults: defaults)
+
+        let queue = FmEventQueue(defaults: defaults) { _ in }
+        queue.enqueue(FmPlayEvent(spotifyID: "w2", event: .started))
+        await queue.flush()
+
+        var updated = try XCTUnwrap(FmWeeklyCache.load(defaults: defaults))
+        var current = try XCTUnwrap(updated.current)
+        XCTAssertEqual(FmWeeklyView.listenedCount(current), 1)
+        let visible = FmWeeklyView.visibleTracks(current)
+        XCTAssertEqual(visible.first { $0.originalIndex == 2 }?.heard, true,
+                       "started 发送成功后，对应 originalIndex 的行应标成已听")
+        XCTAssertEqual(visible.first { $0.originalIndex == 0 }?.heard, false)
+
+        // 同一行重复 started 不重复加 heard_count。
+        queue.enqueue(FmPlayEvent(spotifyID: "w2", event: .started))
+        await queue.flush()
+        updated = try XCTUnwrap(FmWeeklyCache.load(defaults: defaults))
+        current = try XCTUnwrap(updated.current)
+        XCTAssertEqual(FmWeeklyView.listenedCount(current), 1)
+    }
+
+    @MainActor
+    func testFailedStartedDoesNotMarkWeeklyRowHeard() async throws {
+        let suite = "fmWeeklyLocalNoMark.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tracks = [weeklyTrack(id: "fail-0", platform: "tencent", sourceID: "s0")]
+        let entry = FmWeeklyEntry(
+            week: "2026-12-14", title: "T", trackIDs: ["fail-0"],
+            covers: nil, coverURL: nil, progressIndex: 0, heardCount: 0,
+            heardFlags: [false], completed: false, completedAt: nil,
+            total: 1, isCurrent: true, tracks: tracks)
+        FmWeeklyCache.save(FmWeeklyResponse(week: "2026-12-14", current: entry, weeks: []),
+                           defaults: defaults)
+        let queue = FmEventQueue(defaults: defaults) { _ in throw URLError(.notConnectedToInternet) }
+        queue.enqueue(FmPlayEvent(spotifyID: "fail-0", event: .started))
+        await queue.flush()
+        let updated = try XCTUnwrap(FmWeeklyCache.load(defaults: defaults))
+        let current = try XCTUnwrap(updated.current)
+        XCTAssertEqual(FmWeeklyView.listenedCount(current), 0)
+        XCTAssertEqual(FmWeeklyView.visibleTracks(current).first?.heard, false)
+        XCTAssertEqual(queue.pending.count, 1)
+    }
+
+    // MARK: - 审查返修：周唱片最后一首失败不能算听完
+
+    @MainActor
+    func testWeeklyLastTrackFailureStopsWithoutFinishedState() {
+        let first = Track(id: "weekly-fail-1", platform: "tencent", song: "第一首", singer: "歌手", sourceId: "s1")
+        let last = Track(id: "weekly-fail-2", platform: "tencent", song: "最后一首", singer: "歌手", sourceId: "s2")
+        let player = Player(monitorNetwork: false)
+        player.seedWeeklyStateForTesting(tracks: [first, last], currentIndex: 1, week: "2026-12-14")
+        player.simulateWeeklyPlaybackExhaustedFailureForTesting()
+
+        XCTAssertFalse(player.weeklyCompleted, "解析失败导致的结束不能显示本周唱片听完了")
+        XCTAssertTrue(player.weeklyActive)
+        XCTAssertTrue(player.fmActive)
+        XCTAssertTrue(player.playbackFailed)
+        XCTAssertEqual(player.playbackMessage, "1 首暂时放不了")
+        XCTAssertFalse(player.playbackMessage.contains("听完"))
+        XCTAssertTrue(player.queue.isEmpty)
     }
 
     // MARK: - 线上 started 验收（仅 APU_LIVE_FM_CHECK=1 的 dispatch 跑真实请求）
