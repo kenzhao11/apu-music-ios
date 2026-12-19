@@ -1,5 +1,14 @@
 # iOS 已修复问题
 
+## build30：补「发现」页 + 本周黑胶 + 修 FM 写接口 403（分支 `feat/ios-fm-discover-b30`，基于 `origin/main 8b5a19f`，build 30，未合 main）
+- FM 写接口 403（Hark 实测无 Origin 返回 403）：`MusicAPI` 的所有 FM POST（`fm/fail`、`fm/events`）统一带同源 `Origin`，值由 API base 的 scheme+host（含非默认端口）拼出，不写死域名；换域名/端口自动跟随。UI 测试桩也按同源校验，缺/错 Origin 返回 403。
+- FM 播放事件（「已听」来源）：新增本地持久化 `FmEventQueue`（UserDefaults），只允许 `started` / `completed` / `manual_skip_early` 三种。`started` 每首 FM/周唱片歌真正出声（progress>0）只发一次；自然播完发 `completed`；前 30 秒手动切歌（下一首、周唱片点行、切普通频道、选其他歌）发 `manual_skip_early`。发送失败不打断播放，保留本地队列，恢复后按每批最多 20 条合并补发（入队、启动、回前台、切回 Wi-Fi 触发）；其他事件名不发送。
+- 发现页：FM 左上四宫格「发现」按钮全屏打开（左上返回，底部 tab 布局不动）。Spotify 深色风（背景 #121212、顶部渐变、卡片 #181818/按下 #282828、主文字白、次要 #b3b3b3、强调 #1DB954，不跟随浅色）；2 列场景频道（全部 #1E3264 / 深夜 #477D95 / 写代码 #8D67AB / 通勤 #E8115B，名称+说明+右下斜露封面，选中绿描边+小绿点）；语种 chip 横滑（不限/国语/粤语/英语/韩语/日语/其他，`lang` 值 国/粤/英/韩/日/其他）。本地按 `/fm/pool` 的 mood/tempo/lang 过滤（深夜=安静/放松/慢，写代码=中速且不伤感，通勤=燃/欢快/快）；组合 <5 首提示「这个组合歌太少」并保持原选择；选择存 UserDefaults（`fmChannel.v1`）。选中后按组合重新洗牌播放；周唱片播放中点普通频道退出周唱片模式。
+- 本周黑胶：`GET /api/v1/fm/weekly`（current/weeks）。卡片左封面，右「唱片 · 12月14日–20日」+粗体标题+「30 首 · 约 X 分钟 · 已听 N/30」+圆形绿播放键；已听优先 `heard_count` 不用 `progress_index`，小屏为播放键预留右侧空间不重叠。卡片进详情：大封面+标题+进度/继续第 N 首，30 首列表（序号、小封面、歌名/歌手、时长），正在播标绿、`heard_flags` 打勾；过滤缺 platform/source_id 的歌时 `heard_flags` 仍按过滤前原始序号对齐。按周唱片顺序播放，用每首自带 platform/source_id 走既有解析；从第一首没听过的开始，也可点任一行；播完显示「本周唱片听完了」「再听一遍」，不自动接普通 FM。往期横向卡片架；只有一期时灰字「往期唱片会放在这里」。接口失败显示上次缓存，全无显示「本周唱片还没准备好」。
+- 测试：先推红测 `b27fc2b`，CI run **50485011794 failure**（新类型未定义编译红）；实现+修 flake 后 head `de8b7bd`，CI run **50489126950 success**。新增 `Build30DiscoverTests` 10 条：3 条场景规则、语种组合、<5 保持原选择、已听用 heard_count、过滤后 heard_flags 对齐、started 只发一次、事件队列每批≤20 且失败重试、FM POST Origin 与 host 一致、周唱片缓存；10 条合计约 0.7 秒（套件墙钟约 1 秒）。全量单元 **150 条 0 失败 30.533 秒**；UI **14 条 0 失败 322.536 秒**，其中新增 `testBuild30DiscoverPageAndWeeklyDetail` 通过，截图校验 **21 张 / 必填 17 页全过**（含 `build30发现页`、`build30周唱片详情`）。中间验证 run 50487307841 单元 150 全过、新 UI 用例过，但既有 `testBuild24PlayerBackgroundUsesCoverArtMetal` 因横屏用例后键盘未弹出 flake 失败；已修 UI helper（每例回竖屏 + 先点搜索框再等键盘，未改任何断言），最终 run 该用例通过。
+- 线上验收（同一 App 请求路径，dispatch `live_fm_check=true`，测试耗时 0.602s）：用本周唱片第一首未听歌发 `started`，POST `/api/v1/fm/events` 返回 200；`GET /fm/weekly` 的 `heard_count` 由 **3 → 4**（`progress_index` 仍 18，证明只写 last_played_at / heard）。
+- 交付：unsigned IPA 已放桌面 `ApuMusic-0.1.0-build30-unsigned.ipa`（3,549,929 字节，SHA-256 `9ce7ff233be332ace848763f99e8a4ebeaedc14ceca2e4c78dbeb1c31901a973`，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / **build30**）；发现页/详情截图桌面 `ApuMusic-build30-发现页.png`、`ApuMusic-build30-周唱片详情.png`。未合 main，待 Ken 真机验（FM 播放事件、周唱片顺序/完成、频道过滤、发现页视觉）。
+
 ## FM HTTP timeout/temporary 语义（2026-12-18，分支 `fix/fm-robust-playback`）
 - 复现：`POST /api/v1/playbacks` 或直连 `music.op.wiki` 返回 HTTP 503，响应体为 `timeout=true`、`error_code=temporary` 或 `availability_status=temporary`；旧实现按状态码先抛 `badServerResponse`，FM 误判为解析失败并上报 `fm/fail`。
 - 根因：iOS `playbackResponse` 在解析错误体前直接处理 408/429/5xx；直连兜底的创建/轮询也只检查 200，丢失服务端暂态语义。
