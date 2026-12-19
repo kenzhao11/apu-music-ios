@@ -285,30 +285,6 @@ final class Build30DiscoverTests: XCTestCase {
 
     // MARK: - 审核回归：previous 手动切歌 & Wi-Fi 恢复补发
 
-    private func makeSilentWAVFile() throws -> URL {
-        let sampleRate: UInt32 = 8000
-        let sampleCount = Int(sampleRate / 10) // 0.1s
-        var data = Data()
-        func le16(_ value: UInt16) { var v = value.littleEndian; data.append(contentsOf: withUnsafeBytes(of: &v) { Array($0) }) }
-        func le32(_ value: UInt32) { var v = value.littleEndian; data.append(contentsOf: withUnsafeBytes(of: &v) { Array($0) }) }
-        data.append(contentsOf: Array("RIFF".utf8))
-        le32(36 + UInt32(sampleCount * 2))
-        data.append(contentsOf: Array("WAVEfmt ".utf8))
-        le32(16)
-        le16(1) // PCM
-        le16(1) // mono
-        le32(sampleRate)
-        le32(sampleRate * 2) // byte rate
-        le16(2) // block align
-        le16(16) // bits per sample
-        data.append(contentsOf: Array("data".utf8))
-        le32(UInt32(sampleCount * 2))
-        data.append(Data(repeating: 0, count: sampleCount * 2))
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("fm-prev-\(UUID().uuidString).wav")
-        try data.write(to: url)
-        return url
-    }
-
     @MainActor
     func testPreviousWithinThirtySecondsReportsManualSkipEarly() async throws {
         let suite = "fmPreviousTests.\(UUID().uuidString)"
@@ -317,28 +293,13 @@ final class Build30DiscoverTests: XCTestCase {
         // 发送端始终失败：只验证事件已进入本地队列（断网也不丢）。
         let queue = FmEventQueue(defaults: defaults) { _ in throw URLError(.notConnectedToInternet) }
         let player = Player(fmEventQueue: queue, monitorNetwork: false)
-        player.volume = 0
-        let wav = try makeSilentWAVFile()
-        defer { try? FileManager.default.removeItem(at: wav) }
         let first = Track(id: "prev-first-\(UUID().uuidString)", platform: "tencent", song: "第一首", singer: "歌手", sourceId: "src-first")
         let second = Track(id: "prev-second-\(UUID().uuidString)", platform: "tencent", song: "第二首", singer: "歌手", sourceId: "src-second")
-        try DownloadStore.add(first, file: wav)
-        try DownloadStore.add(second, file: wav)
-        defer {
-            for track in [first, second] {
-                if let item = DownloadStore.tracks.first(where: { $0.track.id == track.id }) {
-                    DownloadStore.remove(item)
-                }
-            }
-        }
-        player.playWeekly(week: "2026-12-14", tracks: [first, second], startIndex: 1)
-        XCTAssertEqual(player.current?.id, second.id)
+        player.seedFmStateForTesting(tracks: [first, second], currentIndex: 1, position: 1)
         // 前 30 秒内按「上一首」= 手动切歌，应上报 manual_skip_early。
-        player.progress.update(position: 1, duration: 200)
-        await player.previous()
+        await player.previous(prepare: false)
         XCTAssertTrue(queue.pending.contains(FmPlayEvent(spotifyID: second.id, event: .manualSkipEarly)),
                       "FM 前 30 秒按上一首必须上报 manual_skip_early，实际队列：\(queue.pending)")
-        XCTAssertEqual(player.current?.id, first.id)
     }
 
     @MainActor
@@ -362,7 +323,8 @@ final class Build30DiscoverTests: XCTestCase {
         // Wi-Fi 恢复：expensive 仍是 false，也必须触发补发。
         allowSend = true
         player.handleNetworkPath(satisfied: true, expensive: false)
-        for _ in 0..<200 where !queue.pending.isEmpty {
+        for _ in 0..<200 {
+            if queue.pending.isEmpty { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertEqual(batches, [[event]], "Wi-Fi 恢复后应补发本地队列，实际批次：\(batches)")

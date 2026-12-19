@@ -338,14 +338,14 @@ final class Player: ObservableObject {
     private var coldStartAt: ContinuousClock.Instant?
     private var fmStartInFlight = false
 
-    init() {
-        fmEventQueue = FmEventQueue.shared
+    init(fmEventQueue: FmEventQueue = .shared, monitorNetwork: Bool = true) {
+        self.fmEventQueue = fmEventQueue
         configureAudioSessionOnce()
         routeChangeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.applyAudioEffectToCurrentItem() }
         }
-        startPathMonitor()
+        if monitorNetwork { startPathMonitor() }
         MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in Task { await self?.play() }; return .success }
         MPRemoteCommandCenter.shared().pauseCommand.addTarget { [weak self] _ in Task { await self?.pause() }; return .success }
         MPRemoteCommandCenter.shared().nextTrackCommand.addTarget { [weak self] _ in Task { await self?.next() }; return .success }
@@ -401,11 +401,20 @@ final class Player: ObservableObject {
 
     private func startPathMonitor() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
             let expensive = CellularQualityPolicy.isExpensive(
                 isExpensive: path.isExpensive, usesCellular: path.usesInterfaceType(.cellular))
-            Task { @MainActor in self?.updateExpensiveNetwork(expensive) }
+            Task { @MainActor in self?.handleNetworkPath(satisfied: satisfied, expensive: expensive) }
         }
         pathMonitor.start(queue: DispatchQueue(label: "apu.pathmonitor"))
+    }
+
+    /// 网络路径更新：无论 expensive 是否变化，只要恢复连通就补发本地 FM 事件队列。
+    /// Wi‑Fi 断开再恢复时 expensive 始终为 false，不能只依赖它变化来触发补发。
+    func handleNetworkPath(satisfied: Bool, expensive: Bool) {
+        updateExpensiveNetwork(expensive)
+        guard satisfied else { return }
+        Task { [weak self] in await self?.fmEventQueue.flush() }
     }
 
     private func updateExpensiveNetwork(_ expensive: Bool) {
@@ -417,7 +426,6 @@ final class Player: ObservableObject {
         } else {
             // 切回 Wi-Fi：丢弃流量期按 320k 预取的下一首，按用户档位重预取。
             discardPrefetchesBelowRequestedOnWifiRestore()
-            Task { [weak self] in await self?.fmEventQueue.flush() }
         }
     }
 
@@ -1361,14 +1369,41 @@ final class Player: ObservableObject {
         currentIndex = playbackQueue.index
         prepareCurrent()
     }
-    func previous() async {
-        if progress.timing.position > 3 { seek(to: 0); return }
-        guard !queue.isEmpty else { return }
-        guard playbackQueue.retreat() != nil else { pause(); return }
+    func previous(prepare: Bool = true) async {
+        _ = stepBackward(prepare: prepare)
+    }
+
+    /// 上一首：>3 秒先回到本首开头；否则退到队列上一首。
+    /// 返回是否真的切到了另一首（restart / 无队列时为 false）。
+    /// `prepare` 仅测试用 false，避免单测触发真实解析与网络。
+    @discardableResult
+    func stepBackward(prepare: Bool = true) -> Bool {
+        if progress.timing.position > 3 { seek(to: 0); return false }
+        guard !queue.isEmpty else { return false }
+        guard playbackQueue.retreat() != nil else { pause(); return false }
+        // 前 30 秒内按上一首也是手动切歌：和 next/选歌一致上报 manual_skip_early。
+        if fmActive {
+            enqueueManualSkipEarlyIfNeeded(switchingFrom: current)
+        }
         queue = playbackQueue.tracks
         currentIndex = playbackQueue.index
-        prepareCurrent()
+        if prepare { prepareCurrent() }
+        return true
     }
+
+    #if DEBUG
+    /// 单测注入 FM 播放状态：不触发解析/播放，只验证切歌与事件上报。
+    func seedFmStateForTesting(tracks: [Track], currentIndex: Int, position: Double) {
+        precondition(tracks.indices.contains(currentIndex))
+        queue = tracks
+        playbackQueue = PlaybackQueue(tracks: tracks, startingAt: tracks[currentIndex], excluding: [])
+        self.currentIndex = playbackQueue.index
+        current = tracks[currentIndex]
+        fmActive = true
+        weeklyCompleted = false
+        progress.update(position: position, duration: 200)
+    }
+    #endif
 
     /// First-track swipe down: restart the current song instead of wrapping
     /// around to the last queue item.
