@@ -220,7 +220,7 @@ enum MusicAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200..<300).contains(status) else {
             logger.error("fm events failed status=\(status, privacy: .public) code=\(fmErrorCode(from: data) ?? "-", privacy: .public)")
-            throw URLError(.badServerResponse)
+            throw FmEventsHTTPError(statusCode: status)
         }
     }
 
@@ -776,6 +776,11 @@ enum FmWeeklyView {
     }
 }
 
+extension Notification.Name {
+    /// started 成功发送后本地周唱片缓存已更新，发现页/详情页据此刷新已听与小勾。
+    static let fmWeeklyCacheDidChange = Notification.Name("ApuMusic.fmWeeklyCacheDidChange")
+}
+
 enum FmWeeklyCache {
     static let storageKey = "fmWeekly.cache.v1"
 
@@ -788,6 +793,29 @@ enum FmWeeklyCache {
     static func load(defaults: UserDefaults = .standard) -> FmWeeklyResponse? {
         guard let data = defaults.data(forKey: storageKey) else { return nil }
         return try? JSONDecoder().decode(FmWeeklyResponse.self, from: data)
+    }
+
+    /// started 成功发送后：本周唱片对应行先标已听，heard_count 加 1（同网站
+    /// updateWeeklyEntryLocal）。heard_flags 仍按原始 tracks 序号对齐。
+    @discardableResult
+    static func markStarted(spotifyID: String, defaults: UserDefaults = .standard) -> Bool {
+        guard var response = load(defaults: defaults),
+              var current = response.current,
+              let index = current.tracks.firstIndex(where: { $0.spotifyID == spotifyID }) else { return false }
+        var flags = current.heardFlags ?? []
+        if flags.count != current.tracks.count {
+            flags = Array(repeating: false, count: current.tracks.count)
+        }
+        guard !flags[index] else { return false }
+        let previous = FmWeeklyView.listenedCount(current)
+        let total = max(current.total ?? current.tracks.count, current.tracks.count)
+        flags[index] = true
+        current.heardFlags = flags
+        current.heardCount = min(total, previous + 1)
+        response.current = current
+        save(response, defaults: defaults)
+        NotificationCenter.default.post(name: .fmWeeklyCacheDidChange, object: nil)
+        return true
     }
 }
 
@@ -820,12 +848,23 @@ struct FmStartedTracker {
     }
 }
 
+/// sendFmEvents 的 HTTP 错误：把状态码带到队列层，区分永久/暂时错误。
+struct FmEventsHTTPError: Error, Equatable {
+    let statusCode: Int
+
+    /// 400/404/413/422：同批坏事件会永久堵住队列，必须丢弃本批继续发。
+    var isPermanent: Bool { [400, 404, 413, 422].contains(statusCode) }
+}
+
 /// 本地持久化事件队列：失败保留，恢复后按每批最多 20 条合并补发。
+/// 永久 HTTP 错误丢弃本批继续；暂时错误/断网保留；最多留 300 条最新事件。
 @MainActor
 final class FmEventQueue {
     static let shared = FmEventQueue()
     static let batchSize = 20
+    static let maxPending = 300
     static let storageKey = "fmEventQueue.v1"
+    private static let logger = Logger(subsystem: "ApuMusic", category: "fmevents")
 
     let defaults: UserDefaults
     private let sender: ([FmPlayEvent]) async throws -> Void
@@ -842,13 +881,25 @@ final class FmEventQueue {
         self.sender = sender
         if let data = defaults.data(forKey: Self.storageKey),
            let saved = try? JSONDecoder().decode([FmPlayEvent].self, from: data) {
-            pending = saved
+            let valid = saved.filter(Self.isValid)
+            pending = Array(valid.suffix(Self.maxPending))
+            if pending != saved { persist() }
         }
     }
 
+    /// 入队前本地校验：spotify_id 非空、非 tmp-- 临时选源；事件只允许白名单三种。
+    static func isValid(_ event: FmPlayEvent) -> Bool {
+        let id = event.spotifyID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, !id.hasPrefix("tmp--") else { return false }
+        return FmPlayEventName.allCases.contains(event.event)
+    }
+
     func enqueue(_ event: FmPlayEvent) {
-        guard !event.spotifyID.isEmpty else { return }
+        guard Self.isValid(event) else { return }
         pending.append(event)
+        if pending.count > Self.maxPending {
+            pending.removeFirst(pending.count - Self.maxPending)
+        }
         persist()
     }
 
@@ -861,9 +912,20 @@ final class FmEventQueue {
             do {
                 try await sender(batch)
             } catch {
-                // 发失败不影响播放：保留队列，等下次恢复/入队再补发。
+                if let http = error as? FmEventsHTTPError, http.isPermanent {
+                    // 400/404/413/422：一条坏事件会永久堵死队列，丢弃本批继续。
+                    Self.logger.error("fm events dropped permanent status=\(http.statusCode, privacy: .public) count=\(batch.count, privacy: .public)")
+                    pending.removeFirst(min(batch.count, pending.count))
+                    persist()
+                    continue
+                }
+                // 403/429/5xx/断网：暂时错误保留队列，等下次恢复/入队再补发。
                 persist()
                 return
+            }
+            // 发送成功后再更新本地周唱片：发现页已听数/小勾无需等重新拉取。
+            for event in batch where event.event == .started {
+                FmWeeklyCache.markStarted(spotifyID: event.spotifyID, defaults: defaults)
             }
             pending.removeFirst(min(batch.count, pending.count))
             persist()

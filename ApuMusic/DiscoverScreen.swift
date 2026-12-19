@@ -28,6 +28,7 @@ extension Color {
 struct DiscoverScreen: View {
     @EnvironmentObject private var player: Player
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var weekly: FmWeeklyResponse?
     @State private var weeklyLoaded = false
     @State private var detailWeek: String?
@@ -42,7 +43,10 @@ struct DiscoverScreen: View {
         ZStack {
             SpotifyTheme.background.ignoresSafeArea()
             if let entry = detailEntry {
-                WeeklyDetailView(entry: entry, player: player, onBack: { detailWeek = nil })
+                WeeklyDetailView(entry: entry, player: player, onBack: {
+                    detailWeek = nil
+                    Task { await loadWeekly() }
+                })
             } else {
                 mainContent
             }
@@ -64,6 +68,13 @@ struct DiscoverScreen: View {
         }
         .preferredColorScheme(.dark)
         .task { await loadWeekly() }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active else { return }
+            Task { await loadWeekly() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .fmWeeklyCacheDidChange)) { _ in
+            if let cached = FmWeeklyCache.load() { weekly = cached }
+        }
     }
 
     private var mainContent: some View {

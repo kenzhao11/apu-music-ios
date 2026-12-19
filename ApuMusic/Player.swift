@@ -1255,22 +1255,39 @@ final class Player: ObservableObject {
         let failureCount = consecutiveFailures
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            guard let self, self.selection == selected else { return }
-            guard self.consecutiveFailures == failureCount else { return }
-            guard self.playbackQueue.advanceAfterFailure(attemptedIDs: self.attemptedFailureIDs) != nil else {
-                if self.fmActive {
-                    if self.weeklyActive { self.finishWeekly() }
-                    else { self.beginFmRound(avoidingFirstID: self.current?.id) }
-                    return
-                }
-                self.wantsPlayback = false
-                self.playbackMessage = "无法播放当前歌曲"
+            self?.continueAfterFailure(selected: selected, failureCount: failureCount)
+        }
+    }
+
+    /// 失败后延迟跳歌的续段（单测直接注入同一分支）：只有正常播完最后一首才算
+    /// 周唱片听完；失败导致无歌可跳时停住并提示，不 finishWeekly、不接普通 FM。
+    func continueAfterFailure(selected: UUID, failureCount: Int) {
+        guard self.selection == selected, self.consecutiveFailures == failureCount else { return }
+        guard playbackQueue.advanceAfterFailure(attemptedIDs: attemptedFailureIDs) != nil else {
+            if fmActive {
+                if weeklyActive { stopWeeklyAfterFailure() }
+                else { beginFmRound(avoidingFirstID: current?.id) }
                 return
             }
-            self.currentIndex = self.playbackQueue.index
-            self.queue = self.playbackQueue.tracks
-            self.prepareCurrent()
+            wantsPlayback = false
+            playbackMessage = "无法播放当前歌曲"
+            return
         }
+        currentIndex = playbackQueue.index
+        queue = playbackQueue.tracks
+        prepareCurrent()
+    }
+
+    /// 周唱片失败后无下一首可跳：保持未听完状态，停播并提示暂时放不了。
+    private func stopWeeklyAfterFailure() {
+        let failedCount = max(1, weeklyTracks.filter { attemptedFailureIDs.contains($0.id) }.count)
+        wantsPlayback = false
+        clearEngine()
+        queue = []
+        playbackQueue = PlaybackQueue()
+        playbackFailed = true
+        playbackMessage = "\(failedCount) 首暂时放不了"
+        updateLockScreen()
     }
 
     private func observeTime(on engine: AVPlayer) {
@@ -1402,6 +1419,33 @@ final class Player: ObservableObject {
         fmActive = true
         weeklyCompleted = false
         progress.update(position: position, duration: 200)
+    }
+
+    /// 单测注入周唱片最后一首状态：不触发真实解析。
+    func seedWeeklyStateForTesting(tracks: [Track], currentIndex: Int, week: String) {
+        precondition(tracks.indices.contains(currentIndex))
+        queue = tracks
+        playbackQueue = PlaybackQueue(tracks: tracks, startingAt: tracks[currentIndex], excluding: [])
+        self.currentIndex = playbackQueue.index
+        current = tracks[currentIndex]
+        fmActive = true
+        weeklyActive = true
+        weeklyWeek = week
+        weeklyCompleted = false
+        weeklyTracks = tracks
+        attemptedFailureIDs.removeAll()
+        consecutiveFailures = 0
+        wantsPlayback = true
+        playbackFailed = false
+        playbackMessage = ""
+        progress.update(position: 10, duration: 200)
+    }
+
+    /// 模拟最后一首解析失败后无歌可跳的真实续段分支。
+    func simulateWeeklyPlaybackExhaustedFailureForTesting() {
+        if let current { attemptedFailureIDs.insert(current.id) }
+        consecutiveFailures += 1
+        continueAfterFailure(selected: selection, failureCount: consecutiveFailures)
     }
     #endif
 
