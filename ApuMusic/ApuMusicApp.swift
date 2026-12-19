@@ -135,9 +135,18 @@ struct MusicShell: View {
             if isUITesting { player.volume = 0 }
             // Unit test hosts link XCTest and must not issue live FM playback
             // requests while a test swaps the playback session for its stub.
+            // Xcode 版本不同注入方式不同：ObjC 类名、环境变量、启动参数、已加载的 .xctest 包都检查。
+            let environment = ProcessInfo.processInfo.environment
+            let arguments = ProcessInfo.processInfo.arguments
             let isUnitTestHost = !isUITesting && (
                 NSClassFromString("XCTestCase") != nil
-                || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+                || NSClassFromString("XCTest.XCTestCase") != nil
+                || environment["XCTestConfigurationFilePath"] != nil
+                || environment["XCTestSessionIdentifier"] != nil
+                || environment["XCTestBundlePath"] != nil
+                || environment["XCInjectBundleInto"] != nil
+                || arguments.contains(where: { $0.hasPrefix("-XCTest") })
+                || Bundle.allBundles.contains { $0.bundlePath.hasSuffix(".xctest") }
             )
             guard !isUnitTestHost else { return }
             await FmEventQueue.shared.flush()

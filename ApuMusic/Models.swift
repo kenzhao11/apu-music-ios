@@ -205,7 +205,8 @@ enum MusicAPI {
 
     /// FM 播放事件上报（POST /api/v1/fm/events）：只发送 App 定义且被服务端
     /// 承认的 started / completed / manual_skip_early；必须带同源 Origin。
-    static func sendFmEvents(_ events: [FmPlayEvent], timeoutInterval: TimeInterval = 8) async throws {
+    static func sendFmEvents(_ events: [FmPlayEvent], timeoutInterval: TimeInterval = 8,
+                             session: URLSession? = nil) async throws {
         guard !events.isEmpty else { return }
         struct Body: Encodable { var events: [FmPlayEvent] }
         let batch = Array(events.prefix(FmEventQueue.batchSize))
@@ -215,7 +216,7 @@ enum MusicAPI {
         request.setValue(fmOrigin, forHTTPHeaderField: "Origin")
         request.httpShouldHandleCookies = true
         request.httpBody = try JSONEncoder().encode(Body(events: batch))
-        let (data, response) = try await apiSession.data(for: request)
+        let (data, response) = try await (session ?? apiSession).data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200..<300).contains(status) else {
             logger.error("fm events failed status=\(status, privacy: .public) code=\(fmErrorCode(from: data) ?? "-", privacy: .public)")
@@ -832,7 +833,11 @@ final class FmEventQueue {
     private var flushing = false
 
     init(defaults: UserDefaults = .standard,
-         sender: @escaping ([FmPlayEvent]) async throws -> Void = { try await MusicAPI.sendFmEvents($0) }) {
+         sender: @escaping ([FmPlayEvent]) async throws -> Void = {
+             // build30 复审：共享队列固定走 production URLSession，避免单元测试替换
+             // MusicAPI.apiSession 后把 App 后台播放事件混进测试桩。
+             try await MusicAPI.sendFmEvents($0, session: URLSession.shared)
+         }) {
         self.defaults = defaults
         self.sender = sender
         if let data = defaults.data(forKey: Self.storageKey),
