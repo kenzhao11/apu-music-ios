@@ -13,6 +13,7 @@ struct FmScreen: View {
     @State private var recordOffset: CGFloat = 0
     @State private var recordOpacity: Double = 1
     @State private var showingLyrics = false
+    @State private var showingDiscover = false
     @State private var switchTask: Task<Void, Never>?
 
     private var recordSize: CGFloat { min(UIScreen.main.bounds.width - 64, 340) }
@@ -21,17 +22,45 @@ struct FmScreen: View {
         ZStack {
             background
             VStack(spacing: 16) {
-                Text("阿噗FM")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.top, 10)
-                    .accessibilityIdentifier("FM标题")
+                ZStack {
+                    Text("阿噗FM")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .accessibilityIdentifier("FM标题")
+                    HStack {
+                        Button {
+                            showingDiscover = true
+                        } label: {
+                            Image(systemName: "rectangle.grid.2x2.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Color.white.opacity(0.12))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("发现")
+                        .accessibilityIdentifier("FM发现按钮")
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.top, 8)
                 Spacer(minLength: 4)
                 stage
                 meta
                 PlaybackProgressControls(progress: player.progress, seek: player.seek)
                     .padding(.horizontal, 28)
                 controls
+                if player.weeklyCompleted {
+                    Button("再听一遍") { player.replayWeekly() }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color(red: 29 / 255, green: 185 / 255, blue: 84 / 255)))
+                        .accessibilityIdentifier("FM再听一遍")
+                }
                 if !player.playbackMessage.isEmpty || (player.playbackFailed && !player.fmActive) {
                     VStack(spacing: 8) {
                         if !player.playbackMessage.isEmpty {
@@ -70,6 +99,9 @@ struct FmScreen: View {
             if displayedTrack == nil { displayedTrack = player.current }
             await player.startFmIfNeeded()
             if displayedTrack == nil { displayedTrack = player.current }
+        }
+        .fullScreenCover(isPresented: $showingDiscover) {
+            DiscoverScreen().environmentObject(player).preferredColorScheme(.dark)
         }
         .onChange(of: player.current?.id) { _ in handleTrackChange() }
         .onChange(of: player.isPlaying) { playing in
@@ -207,7 +239,9 @@ struct FmScreen: View {
 
     private var controls: some View {
         HStack(spacing: 44) {
-            Button { player.toggle() } label: {
+            Button {
+                if player.weeklyCompleted { player.replayWeekly() } else { player.toggle() }
+            } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 26, weight: .bold))
                     .frame(width: 66, height: 66)

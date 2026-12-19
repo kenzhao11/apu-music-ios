@@ -66,14 +66,41 @@ PLAYLIST_DETAIL = {
     "id": "spotify-liked", "name": "Spotify 喜欢的歌曲", "cover": f"{ART_BASE}/cover-2.png",
     "items": [{**track, "status": "matched"} for track in TRACKS[:2]],
 }
-# 25 首互不重复的桩曲：UITest 连切 20 首须能按歌名断言一轮内不重复（
-# 旧 3 首池循环切 20 次必然重复，断言不了「20 首不重复」）。
-FM_POOL = [
-    {"spotify_id": f"fm-spotify-{i}", "title": f"FM Song {i:02d}", "artist": "FM Tester",
-     "album": "FM", "duration": 30, "cover": f"{ART_BASE}/cover-hello.png", "platform": "tencent",
-     "source_id": f"fm-src-{i}", "tier": "A"}
-    for i in range(1, 26)
+def _fm_pool_track(i):
+    group = i % 3
+    if group == 0:
+        mood, tempo, lang = "安静", "慢", "国"
+    elif group == 1:
+        mood, tempo, lang = "燃", "中", "英"
+    else:
+        mood, tempo, lang = "欢快", "快", "粤"
+    return {"spotify_id": f"fm-spotify-{i}", "title": f"FM Song {i:02d}", "artist": "FM Tester",
+            "album": "FM", "duration": 30, "cover": f"{ART_BASE}/cover-hello.png", "platform": "tencent",
+            "source_id": f"fm-src-{i}", "tier": "A", "mood": mood, "tempo": tempo, "lang": lang}
+
+
+FM_POOL = [_fm_pool_track(i) for i in range(1, 26)]
+
+# build30: 本周黑胶桩。heard_count=5 而 progress_index=25，用来钉住 UI「已听」
+# 优先 heard_count；cover_url 故意用相对路径，验证 App 从 API base 解析。
+WEEKLY_WEEK = "2026-12-14"
+WEEKLY_TRACKS = [
+    {"spotify_id": f"weekly-{i}", "title": f"周唱片歌曲 {i:02d}", "artist": "周唱片歌手",
+     "album": "本周黑胶", "platform": "tencent", "source_id": f"weekly-src-{i}",
+     "cover": f"{ART_BASE}/cover-2.png", "duration": 200 + i, "mood": "伤感", "tempo": "慢", "lang": "国"}
+    for i in range(1, 31)
 ]
+WEEKLY_HEARD_FLAGS = [i < 5 for i in range(30)]
+WEEKLY_ENTRY = {
+    "week": WEEKLY_WEEK, "title": "深夜·伤感的国语", "title_source": "template",
+    "track_ids": [t["spotify_id"] for t in WEEKLY_TRACKS],
+    "covers": [f"/api/v1/art/cover-2.png"],
+    "cover_url": "/api/v1/art/cover-2.png",
+    "progress_index": 25, "heard_count": 5, "heard_flags": WEEKLY_HEARD_FLAGS,
+    "completed": False, "completed_at": 0, "total": 30, "is_current": True,
+    "tracks": WEEKLY_TRACKS,
+}
+WEEKLY_RESPONSE = {"week": WEEKLY_WEEK, "current": WEEKLY_ENTRY, "weeks": [WEEKLY_ENTRY]}
 
 
 def silent_wav():
@@ -200,6 +227,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"available": True, "plain": plain, "words": []})
         if route == "/api/v1/fm/pool":
             return self.send_json({"tracks": FM_POOL})
+        if route == "/api/v1/fm/weekly":
+            return self.send_json(WEEKLY_RESPONSE)
         if route.startswith("/api/v1/playbacks/") and route.endswith("/audio"):
             return self.send_audio()
         if route.startswith("/api/v1/playbacks/") and route.endswith("/lyrics"):
@@ -222,7 +251,13 @@ class Handler(BaseHTTPRequestHandler):
                 "track_id": track["source_id"], "query": track["song"], "artist": track["singer"],
             })
         if route == "/api/v1/fm/fail":
+            if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                return self.send_json({"detail": "forbidden origin"}, 403)
             return self.send_json({"ok": True, "enabled": True})
+        if route == "/api/v1/fm/events":
+            if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                return self.send_json({"detail": "forbidden origin"}, 403)
+            return self.send_json({"ok": True, "accepted": len(body.get("events", []))})
         if route == "/api/v1/recommendations/continue":
             return self.send_json({"tracks": [], "station": "test-station"})
         if route == "/api/v1/collections/match":

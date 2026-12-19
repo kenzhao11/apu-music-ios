@@ -16,6 +16,40 @@ enum MusicAPI {
     }()
 
     static var playbackSession: URLSession = .shared
+    /// build30: FM GET/POST（含测试可注入的 URLProtocol 会话）。
+    static var apiSession: URLSession = .shared
+
+    /// 同源 Origin 头：从 API base URL 的 scheme+host（含非默认端口）拼出，
+    /// 不写死域名；base 换域名时 Origin 自动跟着换。
+    static func originString(forBase base: URL) -> String {
+        guard let components = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host, !host.isEmpty else { return "" }
+        if let port = components.port,
+           !((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    static var fmOrigin: String { originString(forBase: base) }
+
+    static func applyFmOrigin(_ request: inout URLRequest, path: String) {
+        if path.hasPrefix("fm/") || path.hasPrefix("/fm/") {
+            request.setValue(fmOrigin, forHTTPHeaderField: "Origin")
+        }
+    }
+
+    /// 把接口返回的相对资源路径（如 /api/v1/fm/weekly/cover?week=...）
+    /// 解析成绝对 URL 字符串，供 Artwork 加载。
+    static func resolveResourceURLString(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        if let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+           ["http", "https"].contains(scheme), url.host != nil { return value }
+        let origin = originString(forBase: base)
+        guard !origin.isEmpty else { return nil }
+        return value.hasPrefix("/") ? origin + value : origin + "/" + value
+    }
 
     static func endpoint(_ path: String) throws -> URL {
         let root = URL(string: base.absoluteString.hasSuffix("/") ? base.absoluteString : base.absoluteString + "/")!
@@ -40,8 +74,9 @@ enum MusicAPI {
         var request = URLRequest(url: try endpoint(path), timeoutInterval: timeoutInterval)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyFmOrigin(&request, path: path)
         request.httpBody = try JSONEncoder().encode(body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await apiSession.data(for: request)
         guard let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else {
             throw URLError(.badServerResponse)
@@ -130,7 +165,7 @@ enum MusicAPI {
     static func fmPool(timeoutInterval: TimeInterval = 8) async throws -> [FmPoolTrack] {
         var request = URLRequest(url: try endpoint("fm/pool"), timeoutInterval: timeoutInterval)
         request.httpShouldHandleCookies = true
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await apiSession.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200 else {
             let code = fmErrorCode(from: data) ?? "-"
@@ -166,6 +201,39 @@ enum MusicAPI {
             logger.error("fm fail report failed: \(String(reflecting: error as NSError), privacy: .private)")
             return nil
         }
+    }
+
+    /// FM 播放事件上报（POST /api/v1/fm/events）：只发送 App 定义且被服务端
+    /// 承认的 started / completed / manual_skip_early；必须带同源 Origin。
+    static func sendFmEvents(_ events: [FmPlayEvent], timeoutInterval: TimeInterval = 8) async throws {
+        guard !events.isEmpty else { return }
+        struct Body: Encodable { var events: [FmPlayEvent] }
+        let batch = Array(events.prefix(FmEventQueue.batchSize))
+        var request = URLRequest(url: try endpoint("fm/events"), timeoutInterval: timeoutInterval)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(fmOrigin, forHTTPHeaderField: "Origin")
+        request.httpShouldHandleCookies = true
+        request.httpBody = try JSONEncoder().encode(Body(events: batch))
+        let (data, response) = try await apiSession.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard (200..<300).contains(status) else {
+            logger.error("fm events failed status=\(status, privacy: .public) code=\(fmErrorCode(from: data) ?? "-", privacy: .public)")
+            throw URLError(.badServerResponse)
+        }
+    }
+
+    /// 本周黑胶（GET /api/v1/fm/weekly）：current + weeks 图片/已听口径。
+    static func fmWeekly(timeoutInterval: TimeInterval = 8) async throws -> FmWeeklyResponse {
+        var request = URLRequest(url: try endpoint("fm/weekly"), timeoutInterval: timeoutInterval)
+        request.httpShouldHandleCookies = true
+        let (data, response) = try await apiSession.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else {
+            logger.error("fm weekly load failed status=\(status, privacy: .public) code=\(fmErrorCode(from: data) ?? "-", privacy: .public)")
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(FmWeeklyResponse.self, from: data)
     }
 
     static func playbackStatus(id: String, since: String, timeoutInterval: TimeInterval = 20) async throws -> PlaybackStatusResponse {
@@ -349,9 +417,13 @@ struct FmPoolTrack: Decodable, Encodable, Equatable {
     var platform: String
     var sourceID: String
     var tier: String?
+    /// 场景/语种过滤字段（/fm/pool 已有；旧缓存可能缺省）。
+    var mood: String?
+    var tempo: String?
+    var lang: String?
 
     enum CodingKeys: String, CodingKey {
-        case title, artist, album, duration, cover, platform, tier
+        case title, artist, album, duration, cover, platform, tier, mood, tempo, lang
         case spotifyID = "spotify_id"
         case sourceID = "source_id"
     }
@@ -389,6 +461,414 @@ enum FmPoolCache {
               let tracks = try? JSONDecoder().decode([FmPoolTrack].self, from: data),
               !tracks.isEmpty else { return nil }
         return tracks
+    }
+}
+
+// MARK: - build30: 发现页场景频道 / 语种
+
+enum FmScene: String, Codable, CaseIterable, Hashable {
+    case all, night, code, commute
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .night: return "深夜"
+        case .code: return "写代码"
+        case .commute: return "通勤"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .all: return "全部歌曲"
+        case .night: return "安静 · 放松 · 慢"
+        case .code: return "中速 · 不伤感"
+        case .commute: return "燃 · 欢快 · 快"
+        }
+    }
+
+    /// 与网站 fm.css 的频道色块一致。
+    var hexColor: UInt32 {
+        switch self {
+        case .all: return 0x1E3264
+        case .night: return 0x477D95
+        case .code: return 0x8D67AB
+        case .commute: return 0xE8115B
+        }
+    }
+}
+
+enum FmLang: String, Codable, CaseIterable, Hashable {
+    case all = "all"
+    case mandarin = "国"
+    case cantonese = "粤"
+    case english = "英"
+    case korean = "韩"
+    case japanese = "日"
+    case other = "其他"
+
+    var title: String {
+        switch self {
+        case .all: return "不限"
+        case .mandarin: return "国语"
+        case .cantonese: return "粤语"
+        case .english: return "英语"
+        case .korean: return "韩语"
+        case .japanese: return "日语"
+        case .other: return "其他"
+        }
+    }
+}
+
+struct FmChannel: Codable, Equatable {
+    var scene: FmScene
+    var lang: FmLang
+
+    static let `default` = FmChannel(scene: .all, lang: .all)
+}
+
+enum FmChannelFilter {
+    /// 与网站 fm.js `trackInScene` 完全一致：
+    /// 深夜 = mood 安静或放松，或 tempo 慢
+    /// 写代码 = tempo 中，且 mood 不是伤感
+    /// 通勤 = mood 燃或欢快，或 tempo 快
+    static func trackInScene(mood: String?, tempo: String?, scene: FmScene) -> Bool {
+        let mood = mood ?? ""
+        let tempo = tempo ?? ""
+        switch scene {
+        case .all: return true
+        case .night: return mood == "安静" || mood == "放松" || tempo == "慢"
+        case .code: return tempo == "中" && mood != "伤感"
+        case .commute: return mood == "燃" || mood == "欢快" || tempo == "快"
+        }
+    }
+
+    static func matches(_ track: FmPoolTrack, scene: FmScene, lang: FmLang) -> Bool {
+        if lang != .all && (track.lang ?? "") != lang.rawValue { return false }
+        return trackInScene(mood: track.mood, tempo: track.tempo, scene: scene)
+    }
+
+    static func matches(_ track: FmPoolTrack, channel: FmChannel) -> Bool {
+        matches(track, scene: channel.scene, lang: channel.lang)
+    }
+}
+
+enum FmChannelPolicy {
+    static let minimumTracks = 5
+
+    struct Decision: Equatable {
+        var accepted: Bool
+        var channel: FmChannel
+        var message: String?
+    }
+
+    /// 组合后不到 5 首：拒绝变更并保持原来的选择，提示「这个组合歌太少」。
+    static func decide(current: FmChannel, candidate: FmChannel, pool: [FmPoolTrack]) -> Decision {
+        let count = pool.filter { FmChannelFilter.matches($0, channel: candidate) }.count
+        if count < minimumTracks {
+            return Decision(accepted: false, channel: current, message: "这个组合歌太少")
+        }
+        return Decision(accepted: true, channel: candidate, message: nil)
+    }
+}
+
+enum FmChannelStore {
+    static let storageKey = "fmChannel.v1"
+
+    static func load(defaults: UserDefaults = .standard) -> FmChannel {
+        guard let data = defaults.data(forKey: storageKey),
+              let channel = try? JSONDecoder().decode(FmChannel.self, from: data) else {
+            return .default
+        }
+        return channel
+    }
+
+    static func save(_ channel: FmChannel, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(channel) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+}
+
+// MARK: - build30: 本周黑胶
+
+struct FmWeeklyTrack: Codable, Equatable {
+    var spotifyID: String
+    var title: String?
+    var artist: String?
+    var album: String?
+    var platform: String?
+    var sourceID: String?
+    var cover: String?
+    var duration: Double?
+    var mood: String?
+    var tempo: String?
+    var lang: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title, artist, album, platform, cover, duration, mood, tempo, lang
+        case spotifyID = "spotify_id"
+        case sourceID = "source_id"
+    }
+
+    init(spotifyID: String, title: String? = nil, artist: String? = nil, album: String? = nil,
+         platform: String? = nil, sourceID: String? = nil, cover: String? = nil,
+         duration: Double? = nil, mood: String? = nil, tempo: String? = nil, lang: String? = nil) {
+        self.spotifyID = spotifyID
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.platform = platform
+        self.sourceID = sourceID
+        self.cover = cover
+        self.duration = duration
+        self.mood = mood
+        self.tempo = tempo
+        self.lang = lang
+    }
+}
+
+struct FmWeeklyEntry: Codable, Equatable {
+    var week: String
+    var title: String?
+    var trackIDs: [String]?
+    var covers: [String]?
+    var coverURL: String?
+    var progressIndex: Int?
+    var heardCount: Int?
+    var heardFlags: [Bool]?
+    var completed: Bool?
+    var completedAt: Double?
+    var total: Int?
+    var isCurrent: Bool?
+    var tracks: [FmWeeklyTrack]
+
+    enum CodingKeys: String, CodingKey {
+        case week, title, covers, completed, total, tracks
+        case trackIDs = "track_ids"
+        case coverURL = "cover_url"
+        case progressIndex = "progress_index"
+        case heardCount = "heard_count"
+        case heardFlags = "heard_flags"
+        case completedAt = "completed_at"
+        case isCurrent = "is_current"
+    }
+
+    init(week: String, title: String? = nil, trackIDs: [String]? = nil, covers: [String]? = nil,
+         coverURL: String? = nil, progressIndex: Int? = nil, heardCount: Int? = nil,
+         heardFlags: [Bool]? = nil, completed: Bool? = nil, completedAt: Double? = nil,
+         total: Int? = nil, isCurrent: Bool? = nil, tracks: [FmWeeklyTrack] = []) {
+        self.week = week
+        self.title = title
+        self.trackIDs = trackIDs
+        self.covers = covers
+        self.coverURL = coverURL
+        self.progressIndex = progressIndex
+        self.heardCount = heardCount
+        self.heardFlags = heardFlags
+        self.completed = completed
+        self.completedAt = completedAt
+        self.total = total
+        self.isCurrent = isCurrent
+        self.tracks = tracks
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        week = try values.decodeIfPresent(String.self, forKey: .week) ?? ""
+        title = try values.decodeIfPresent(String.self, forKey: .title)
+        trackIDs = try values.decodeIfPresent([String].self, forKey: .trackIDs)
+        covers = try values.decodeIfPresent([String].self, forKey: .covers)
+        coverURL = try values.decodeIfPresent(String.self, forKey: .coverURL)
+        progressIndex = try values.decodeIfPresent(Int.self, forKey: .progressIndex)
+        heardCount = try values.decodeIfPresent(Int.self, forKey: .heardCount)
+        heardFlags = try values.decodeIfPresent([Bool].self, forKey: .heardFlags)
+        completed = try values.decodeIfPresent(Bool.self, forKey: .completed)
+        completedAt = try values.decodeIfPresent(Double.self, forKey: .completedAt)
+        total = try values.decodeIfPresent(Int.self, forKey: .total)
+        isCurrent = try values.decodeIfPresent(Bool.self, forKey: .isCurrent)
+        tracks = try values.decodeIfPresent([FmWeeklyTrack].self, forKey: .tracks) ?? []
+    }
+}
+
+struct FmWeeklyResponse: Codable, Equatable {
+    var week: String
+    var current: FmWeeklyEntry?
+    var weeks: [FmWeeklyEntry]
+
+    init(week: String, current: FmWeeklyEntry? = nil, weeks: [FmWeeklyEntry] = []) {
+        self.week = week
+        self.current = current
+        self.weeks = weeks
+    }
+
+    enum CodingKeys: String, CodingKey { case week, current, weeks }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        week = try values.decodeIfPresent(String.self, forKey: .week) ?? ""
+        current = try values.decodeIfPresent(FmWeeklyEntry.self, forKey: .current)
+        weeks = try values.decodeIfPresent([FmWeeklyEntry].self, forKey: .weeks) ?? []
+    }
+}
+
+struct FmWeeklyVisibleTrack: Equatable {
+    var track: Track
+    var heard: Bool
+    var originalIndex: Int
+}
+
+enum FmWeeklyView {
+    /// 卡片「已听」优先用 heard_count，绝不用 progress_index。
+    static func listenedCount(_ entry: FmWeeklyEntry) -> Int {
+        let total = max(entry.total ?? entry.tracks.count, entry.tracks.count)
+        if let heard = entry.heardCount { return min(max(0, heard), total) }
+        if let flags = entry.heardFlags, flags.count == entry.tracks.count {
+            return flags.filter { $0 }.count
+        }
+        if entry.completed == true { return total }
+        return 0
+    }
+
+    /// 过滤缺 platform/source_id 的歌，heard_flags 仍按过滤前的原始序号对齐。
+    static func visibleTracks(_ entry: FmWeeklyEntry) -> [FmWeeklyVisibleTrack] {
+        let alignedFlags: [Bool]? = {
+            guard let flags = entry.heardFlags, flags.count == entry.tracks.count else { return nil }
+            return flags
+        }()
+        var out: [FmWeeklyVisibleTrack] = []
+        for (index, item) in entry.tracks.enumerated() {
+            guard let platform = item.platform, !platform.isEmpty,
+                  let sourceID = item.sourceID, !sourceID.isEmpty else { continue }
+            let track = Track(
+                id: item.spotifyID, platform: platform,
+                song: item.title ?? "", singer: item.artist ?? "",
+                album: item.album, duration: item.duration,
+                cover: MusicAPI.resolveResourceURLString(item.cover),
+                sourceId: sourceID,
+                selectedId: FmPoolTrack.ephemeralSelectedID(platform: platform, sourceID: sourceID))
+            out.append(FmWeeklyVisibleTrack(track: track, heard: alignedFlags?[index] ?? false, originalIndex: index))
+        }
+        return out
+    }
+
+    static func firstUnheardIndex(_ tracks: [FmWeeklyVisibleTrack]) -> Int {
+        tracks.firstIndex { !$0.heard } ?? 0
+    }
+
+    static func dateRange(_ week: String) -> String {
+        let parts = week.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return week }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+              let end = calendar.date(byAdding: .day, value: 6, to: start) else { return week }
+        let s = calendar.dateComponents([.month, .day], from: start)
+        let e = calendar.dateComponents([.month, .day], from: end)
+        guard let m1 = s.month, let d1 = s.day, let m2 = e.month, let d2 = e.day else { return week }
+        return m1 == m2 ? "\(m1)月\(d1)日–\(d2)日" : "\(m1)月\(d1)日–\(m2)月\(d2)日"
+    }
+
+    static func minutes(_ entry: FmWeeklyEntry) -> Int {
+        let totalSec = entry.tracks.reduce(0.0) { $0 + (($1.duration ?? 0)) }
+        return totalSec > 0 ? Int((totalSec / 60).rounded()) : 0
+    }
+}
+
+enum FmWeeklyCache {
+    static let storageKey = "fmWeekly.cache.v1"
+
+    static func save(_ response: FmWeeklyResponse, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(response) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+
+    static func load(defaults: UserDefaults = .standard) -> FmWeeklyResponse? {
+        guard let data = defaults.data(forKey: storageKey) else { return nil }
+        return try? JSONDecoder().decode(FmWeeklyResponse.self, from: data)
+    }
+}
+
+// MARK: - build30: FM 播放事件（started / completed / manual_skip_early）
+
+enum FmPlayEventName: String, Codable, CaseIterable {
+    case started
+    case completed
+    case manualSkipEarly = "manual_skip_early"
+}
+
+struct FmPlayEvent: Codable, Equatable {
+    var spotifyID: String
+    var event: FmPlayEventName
+
+    enum CodingKeys: String, CodingKey {
+        case event
+        case spotifyID = "spotify_id"
+    }
+}
+
+/// 每首 FM/周唱片歌只发一次 started：真正出声（progress > 0）才触发。
+struct FmStartedTracker {
+    private var lastSelection: UUID?
+
+    mutating func shouldSendStarted(selection: UUID, position: Double) -> Bool {
+        guard position > 0, lastSelection != selection else { return false }
+        lastSelection = selection
+        return true
+    }
+}
+
+/// 本地持久化事件队列：失败保留，恢复后按每批最多 20 条合并补发。
+@MainActor
+final class FmEventQueue {
+    static let shared = FmEventQueue()
+    static let batchSize = 20
+    static let storageKey = "fmEventQueue.v1"
+
+    let defaults: UserDefaults
+    private let sender: ([FmPlayEvent]) async throws -> Void
+    private(set) var pending: [FmPlayEvent] = []
+    private var flushing = false
+
+    init(defaults: UserDefaults = .standard,
+         sender: @escaping ([FmPlayEvent]) async throws -> Void = { try await MusicAPI.sendFmEvents($0) }) {
+        self.defaults = defaults
+        self.sender = sender
+        if let data = defaults.data(forKey: Self.storageKey),
+           let saved = try? JSONDecoder().decode([FmPlayEvent].self, from: data) {
+            pending = saved
+        }
+    }
+
+    func enqueue(_ event: FmPlayEvent) {
+        guard !event.spotifyID.isEmpty else { return }
+        pending.append(event)
+        persist()
+    }
+
+    func flush() async {
+        guard !flushing else { return }
+        flushing = true
+        defer { flushing = false }
+        while !pending.isEmpty {
+            let batch = Array(pending.prefix(Self.batchSize))
+            do {
+                try await sender(batch)
+            } catch {
+                // 发失败不影响播放：保留队列，等下次恢复/入队再补发。
+                persist()
+                return
+            }
+            pending.removeFirst(min(batch.count, pending.count))
+            persist()
+        }
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(pending) {
+            defaults.set(data, forKey: Self.storageKey)
+        }
     }
 }
 

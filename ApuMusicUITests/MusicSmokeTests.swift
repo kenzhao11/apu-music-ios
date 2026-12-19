@@ -174,6 +174,67 @@ final class MusicSmokeTests: XCTestCase {
         screenshot("FM歌词视图")
     }
 
+    /// build30: 发现页 + 本周黑胶卡片 + 周唱片详情；截图验收且关键文字不被截断/不与播放键重叠。
+    func testBuild30DiscoverPageAndWeeklyDetail() {
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 15))
+        let discoverButton = app.buttons["FM发现按钮"]
+        XCTAssertTrue(discoverButton.waitForExistence(timeout: 10))
+        XCTAssertTrue(discoverButton.isHittable)
+        discoverButton.tap()
+
+        XCTAssertTrue(app.staticTexts["发现标题"].waitForExistence(timeout: 5))
+        for scene in ["全部", "深夜", "写代码", "通勤"] {
+            let tile = app.buttons["场景-\(scene)"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 5), "缺少场景频道 \(scene)")
+            XCTAssertTrue(tile.isHittable)
+        }
+        XCTAssertTrue(app.buttons["语种-不限"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["场景频道"].exists)
+        XCTAssertTrue(app.staticTexts["本周黑胶"].exists)
+
+        let card = app.buttons["本周唱片卡片"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.label.contains("深夜·伤感的国语"), "卡片标题缺失/被截断: \(card.label)")
+        XCTAssertTrue(card.label.contains("30 首"), "卡片歌曲数缺失: \(card.label)")
+        XCTAssertTrue(card.label.contains("已听 5/30"), "已听应优先用 heard_count=5 而非 progress_index=25: \(card.label)")
+        XCTAssertFalse(card.label.contains("已听 25/30"))
+        XCTAssertTrue(card.label.contains("唱片 · 12月14日–20日"), "日期范围缺失: \(card.label)")
+
+        let play = app.buttons["本周唱片播放"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertTrue(play.isHittable)
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(card.frame.minX >= 0 && card.frame.maxX <= window.maxX + 1, "卡片溢出屏幕: \(card.frame) window=\(window)")
+        XCTAssertTrue(play.frame.minX >= card.frame.minX && play.frame.maxX <= card.frame.maxX + 1,
+                      "播放键溢出卡片: \(play.frame) card=\(card.frame)")
+        XCTAssertTrue(app.staticTexts["往期唱片会放在这里"].waitForExistence(timeout: 5))
+        screenshot("build30发现页")
+
+        card.tap()
+        let detailTitle = app.staticTexts["周唱片详情标题"]
+        XCTAssertTrue(detailTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(detailTitle.label, "深夜·伤感的国语")
+        XCTAssertTrue(detailTitle.frame.minX >= 0 && detailTitle.frame.maxX <= window.maxX + 1,
+                      "详情标题溢出屏幕: \(detailTitle.frame)")
+        let detailInfo = app.staticTexts["周唱片详情信息"]
+        XCTAssertTrue(detailInfo.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailInfo.label.contains("共 30 首"))
+        XCTAssertTrue(detailInfo.label.contains("伤感"))
+        let listened = app.staticTexts["周唱片已听"]
+        XCTAssertTrue(listened.waitForExistence(timeout: 5))
+        XCTAssertEqual(listened.label, "已听 5/30")
+        XCTAssertTrue(app.buttons["周唱片歌曲-1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["周唱片歌曲-30"].exists || app.buttons["周唱片歌曲-8"].exists)
+        screenshot("build30周唱片详情")
+
+        // 返回发现页，再返回 FM 页（当前 tab 布局不变）。
+        app.buttons["周唱片返回"].tap()
+        XCTAssertTrue(app.staticTexts["发现标题"].waitForExistence(timeout: 5))
+        app.buttons["发现返回"].tap()
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["导航-FM"].exists)
+    }
+
     func testLibraryImportedPlaylistDetails() {
         app.launchArguments += ["--uitesting-playlist"]
         app.terminate()

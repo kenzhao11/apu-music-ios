@@ -292,6 +292,20 @@ final class Player: ObservableObject {
     /// `setQueue` relinquishes FM, so only one owner ever sounds.
     @Published private(set) var fmActive = false
     @Published private(set) var fmPoolCount = 0
+    /// build30: 发现页频道选择（UserDefaults 持久化）与组合提示。
+    @Published private(set) var fmScene: FmScene = FmChannelStore.load().scene
+    @Published private(set) var fmLang: FmLang = FmChannelStore.load().lang
+    @Published private(set) var fmChannelNotice = ""
+    /// build30: /fm/pool 原样（含 mood/tempo/lang），供本地过滤与封面。
+    @Published private(set) var fmPoolRaw: [FmPoolTrack] = []
+    /// build30: 本周黑胶模式状态（顺序播放、不自动接普通 FM）。
+    @Published private(set) var weeklyActive = false
+    @Published private(set) var weeklyWeek = ""
+    @Published private(set) var weeklyCompleted = false
+    private var weeklyTracks: [Track] = []
+    private var fmChannelNoticeTask: Task<Void, Never>?
+    private var fmEventStarted = FmStartedTracker()
+    private let fmEventQueue: FmEventQueue
     @Published private(set) var effectPreset: AudioEffectPreset = AudioPreferences.effectPreset
     @Published private(set) var qualityTier: PlaybackQuality = AudioPreferences.qualityTier
     /// build22: 移动网络音质偏好（默认 cap320：流量下封顶 320k）。
@@ -325,6 +339,7 @@ final class Player: ObservableObject {
     private var fmStartInFlight = false
 
     init() {
+        fmEventQueue = FmEventQueue.shared
         configureAudioSessionOnce()
         routeChangeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -402,6 +417,7 @@ final class Player: ObservableObject {
         } else {
             // 切回 Wi-Fi：丢弃流量期按 320k 预取的下一首，按用户档位重预取。
             discardPrefetchesBelowRequestedOnWifiRestore()
+            Task { [weak self] in await self?.fmEventQueue.flush() }
         }
     }
 
@@ -551,7 +567,110 @@ final class Player: ObservableObject {
 
     private func relinquishFm() {
         fmActive = false
+        exitWeeklyMode(manualSwitch: false, nextTrackID: nil)
         cancelFmSoundWatchdog()
+    }
+
+    // MARK: - build30: 频道选择与本周黑胶
+
+    /// 选择场景/语种频道：组合 < 5 首拒绝并保持原选择，提示「这个组合歌太少」；
+    /// 选中后用这组歌重新洗牌来放；若正在播周唱片则退出周唱片模式。
+    @discardableResult
+    func selectFmChannel(scene: FmScene, lang: FmLang) -> Bool {
+        let current = FmChannel(scene: fmScene, lang: fmLang)
+        let candidate = FmChannel(scene: scene, lang: lang)
+        let changed = candidate != current
+        let wasWeekly = weeklyActive
+        if !changed && !wasWeekly { return true }
+        if !fmPoolRaw.isEmpty {
+            let decision = FmChannelPolicy.decide(current: current, candidate: candidate, pool: fmPoolRaw)
+            guard decision.accepted else {
+                showFmChannelNotice(decision.message ?? "这个组合歌太少")
+                return false
+            }
+        }
+        fmScene = candidate.scene
+        fmLang = candidate.lang
+        FmChannelStore.save(candidate)
+        fmChannelNoticeTask?.cancel()
+        fmChannelNotice = ""
+        if wasWeekly {
+            exitWeeklyMode(manualSwitch: true, nextTrackID: nil)
+        }
+        beginFmRound(avoidingFirstID: nil)
+        return true
+    }
+
+    private func showFmChannelNotice(_ text: String) {
+        fmChannelNotice = text
+        fmChannelNoticeTask?.cancel()
+        fmChannelNoticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            self?.fmChannelNotice = ""
+        }
+    }
+
+    /// 按周唱片顺序播放：从第一首没听过的歌（或指定行）开始，不接普通 FM 洗牌。
+    func playWeekly(week: String, tracks: [Track], startIndex: Int = 0) {
+        guard !tracks.isEmpty else { return }
+        let clamped = min(max(0, startIndex), tracks.count - 1)
+        let target = tracks[clamped]
+        enqueueManualSkipEarlyIfNeeded(switchingFrom: current, to: target.id)
+        weeklyActive = true
+        weeklyWeek = week
+        weeklyCompleted = false
+        weeklyTracks = tracks
+        fmActive = true
+        shuffled = false
+        repeatMode = 0
+        station = ""
+        attemptedFailureIDs.removeAll()
+        consecutiveFailures = 0
+        fmLastReportedFailureID = nil
+        playbackQueue = PlaybackQueue(tracks: tracks, startingAt: target, excluding: unavailableTrackIDs)
+        queue = playbackQueue.tracks
+        currentIndex = playbackQueue.index
+        prepareCurrent()
+    }
+
+    func replayWeekly() {
+        guard !weeklyTracks.isEmpty else { return }
+        playWeekly(week: weeklyWeek, tracks: weeklyTracks, startIndex: 0)
+    }
+
+    private func exitWeeklyMode(manualSwitch: Bool, nextTrackID: String?) {
+        if manualSwitch {
+            enqueueManualSkipEarlyIfNeeded(switchingFrom: current, to: nextTrackID)
+        }
+        weeklyActive = false
+        weeklyWeek = ""
+        weeklyCompleted = false
+        weeklyTracks = []
+    }
+
+    private func finishWeekly() {
+        weeklyCompleted = true
+        wantsPlayback = false
+        clearEngine()
+        queue = []
+        playbackQueue = PlaybackQueue()
+        playbackFailed = false
+        playbackMessage = "本周唱片听完了"
+        updateLockScreen()
+    }
+
+    private func enqueueManualSkipEarlyIfNeeded(switchingFrom track: Track?, to targetID: String? = nil) {
+        guard fmActive, let track else { return }
+        if let targetID, targetID == track.id { return }
+        if weeklyActive && weeklyCompleted { return }
+        guard progress.timing.position < 30 else { return }
+        enqueueFmEvent(FmPlayEvent(spotifyID: track.id, event: .manualSkipEarly))
+    }
+
+    private func enqueueFmEvent(_ event: FmPlayEvent) {
+        fmEventQueue.enqueue(event)
+        Task { [weak self] in await self?.fmEventQueue.flush() }
     }
 
     /// 进入 FM tab：已是 FM 且有当前曲时只续播/重试当前曲，绝不重开一轮；
@@ -570,12 +689,14 @@ final class Player: ObservableObject {
             playbackFailed = false
             do {
                 let pool = try await MusicAPI.fmPool()
+                fmPoolRaw = pool
                 fmPool = pool.map(\.asTrack)
                 fmPoolCount = fmPool.count
                 FmPoolCache.save(pool)
             } catch {
                 if let cached = FmPoolCache.load(), !cached.isEmpty {
                     // 接口挂了先用上次成功的池子播（只存曲目与源 ID）。
+                    fmPoolRaw = cached
                     fmPool = cached.map(\.asTrack)
                     fmPoolCount = fmPool.count
                     Self.logger.error("FM pool load failed, using cached pool tracks=\(cached.count, privacy: .public): \(String(reflecting: error as NSError), privacy: .private)")
@@ -609,13 +730,21 @@ final class Player: ObservableObject {
 
     private func beginFmRound(avoidingFirstID: String?) {
         let recentIDs = FmRecentStore.load()
+        let channel = FmChannel(scene: fmScene, lang: fmLang)
+        let channelPool: [Track]
+        if !fmPoolRaw.isEmpty {
+            let filtered = fmPoolRaw.filter { FmChannelFilter.matches($0, channel: channel) }.map(\.asTrack)
+            channelPool = filtered.isEmpty ? fmPool : filtered
+        } else {
+            channelPool = fmPool
+        }
         let roundTracks = FmQueue.shuffledPool(
-            fmPool,
+            channelPool,
             excluding: fmDisabledIDs.union(unavailableTrackIDs),
             avoidingFirstID: avoidingFirstID,
             recentIDs: recentIDs)
         fmRound += 1
-        Self.logger.info("fm shuffle round=\(self.fmRound, privacy: .public) pool=\(roundTracks.count, privacy: .public) recent=\(recentIDs.count, privacy: .public) moved_to_tail=\(FmQueue.movedRecentToTail, privacy: .public)")
+        Self.logger.info("fm shuffle round=\(self.fmRound, privacy: .public) pool=\(roundTracks.count, privacy: .public) recent=\(recentIDs.count, privacy: .public) moved_to_tail=\(FmQueue.movedRecentToTail, privacy: .public) scene=\(channel.scene.rawValue, privacy: .public) lang=\(channel.lang.rawValue, privacy: .public)")
         guard let first = roundTracks.first else {
             playbackMessage = "FM 池子是空的"
             playbackFailed = true
@@ -633,6 +762,18 @@ final class Player: ObservableObject {
     }
 
     private func advanceFm() {
+        if weeklyActive {
+            if weeklyCompleted { return }
+            if playbackQueue.advance(repeatsPlaylist: false) != nil {
+                queue = playbackQueue.tracks
+                currentIndex = playbackQueue.index
+                prepareCurrent()
+                return
+            }
+            // 周唱片播完：停在「本周唱片听完了」，不自动接普通 FM。
+            finishWeekly()
+            return
+        }
         if playbackQueue.advance(repeatsPlaylist: false) != nil {
             queue = playbackQueue.tracks
             currentIndex = playbackQueue.index
@@ -1107,7 +1248,8 @@ final class Player: ObservableObject {
             guard self.consecutiveFailures == failureCount else { return }
             guard self.playbackQueue.advanceAfterFailure(attemptedIDs: self.attemptedFailureIDs) != nil else {
                 if self.fmActive {
-                    self.beginFmRound(avoidingFirstID: self.current?.id)
+                    if self.weeklyActive { self.finishWeekly() }
+                    else { self.beginFmRound(avoidingFirstID: self.current?.id) }
                     return
                 }
                 self.wantsPlayback = false
@@ -1136,6 +1278,10 @@ final class Player: ObservableObject {
                         self.coldStartAt = nil
                         let coldElapsed = coldStartAt.duration(to: .now)
                         Self.logger.info("launch-to-first-audio elapsed=\(String(describing: coldElapsed), privacy: .public)")
+                    }
+                    if self.fmActive, let track = self.current,
+                       self.fmEventStarted.shouldSendStarted(selection: self.selection, position: position) {
+                        self.enqueueFmEvent(FmPlayEvent(spotifyID: track.id, event: .started))
                     }
                 }
                 self.progress.update(position: position, duration: duration.isFinite ? max(duration, 0) : 0)
@@ -1192,6 +1338,8 @@ final class Player: ObservableObject {
     func next() async {
         guard !queue.isEmpty else { return }
         if fmActive {
+            if weeklyActive && weeklyCompleted { return }
+            enqueueManualSkipEarlyIfNeeded(switchingFrom: current)
             advanceFm()
             return
         }
@@ -1249,7 +1397,13 @@ final class Player: ObservableObject {
     }
 
     private func ended() async {
-        if fmActive { await next(); return }
+        if fmActive {
+            if let current, !(weeklyActive && weeklyCompleted) {
+                enqueueFmEvent(FmPlayEvent(spotifyID: current.id, event: .completed))
+            }
+            advanceFm()
+            return
+        }
         if repeatMode == 2 { seek(to: 0); play() }
         else if currentIndex + 1 < queue.count || repeatMode == 1 { await next() }
         else { pause() }

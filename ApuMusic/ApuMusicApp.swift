@@ -30,6 +30,7 @@ private enum ApuTheme {
 struct MusicShell: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
+    @Environment(\.scenePhase) private var scenePhase
     // build21: 首页移出标签栏（代码保留、不再出现也不再请求 recommendations/home，
     // 顺带省 D1 额度）；默认停在 FM 标签。标签顺序：FM、搜索、我的收藏。
     @State private var selectedTab = 1
@@ -139,9 +140,14 @@ struct MusicShell: View {
                 || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             )
             guard !isUnitTestHost else { return }
+            await FmEventQueue.shared.flush()
             // build21: 冷启动自动开播 FM（只跑这一次；已有当前曲不打断，
             // 从后台回来不重新触发——.task 不随前后台切换重跑）。
             await player.startFmFromColdStart()
+        }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active else { return }
+            Task { @MainActor in await FmEventQueue.shared.flush() }
         }
     }
 
