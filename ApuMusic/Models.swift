@@ -792,7 +792,7 @@ enum FmWeeklyCache {
 
 // MARK: - build30: FM 播放事件（started / completed / manual_skip_early）
 
-enum FmPlayEventName: String, Codable, CaseIterable {
+enum FmPlayEventName: String, Codable, CaseIterable, Hashable {
     case started
     case completed
     case manualSkipEarly = "manual_skip_early"

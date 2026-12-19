@@ -7,6 +7,9 @@ final class MusicSmokeTests: XCTestCase {
     override func setUp() {
         super.setUp()
         continueAfterFailure = false
+        // 每个用例从竖屏开始，避免上一个横屏用例（teardown 异步恢复）让下一个
+        // 用例在横屏里启动、搜索页键盘不出现（run 50487307841 的既有 flake）。
+        XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication()
         app.launchArguments += ["-ui-testing", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["UITEST_MODE"] = "1"
@@ -19,10 +22,11 @@ final class MusicSmokeTests: XCTestCase {
     private func openHelloFromSearch() {
         app.buttons["导航-搜索"].tap()
         let searchField = app.descendants(matching: .any)["搜索输入框"]
-        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
-        // build21 冷启动默认 FM 在播，进入搜索页后输入框的键盘焦点有时姗姗来迟：
-        // 等键盘出现并点一下输入框再打字（run 49135123189 焦点未就绪打字合成失败）。
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(searchField.waitForExistence(timeout: 8))
+        // 先主动点一下输入框建立焦点，再等键盘：仅依赖 focusOnOpen 在模拟器
+        // 较慢/刚旋转回竖屏时会偶发不弹键盘。
+        searchField.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         searchField.tap()
         searchField.typeText("hello")
         let firstHello = app.buttons.matching(identifier: "歌曲-Hello").element(boundBy: 0)

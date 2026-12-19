@@ -463,7 +463,8 @@ private struct WeeklyDetailView: View {
                     .padding(.horizontal, 16)
 
                 VStack(spacing: 0) {
-                    ForEach(Array(visible.enumerated()), id: \.element.track.id) { index, item in
+                    ForEach(visible.indices, id: \.self) { index in
+                        let item = visible[index]
                         let isCurrent = player.weeklyActive && !player.weeklyCompleted
                             && player.weeklyWeek == entry.week
                             && player.current?.id == item.track.id

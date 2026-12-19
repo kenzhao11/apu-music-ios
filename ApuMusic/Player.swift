@@ -545,6 +545,9 @@ final class Player: ObservableObject {
 
     func setQueue(_ tracks: [Track], start: Track) {
         // A library pick takes the player over: FM stops (single instance).
+        if fmActive {
+            enqueueManualSkipEarlyIfNeeded(switchingFrom: current, to: start.id)
+        }
         relinquishFm()
         attemptedFailureIDs.removeAll()
         playbackQueue = PlaybackQueue(tracks: tracks, startingAt: start, excluding: unavailableTrackIDs)

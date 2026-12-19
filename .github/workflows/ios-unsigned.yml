@@ -68,6 +68,11 @@ jobs:
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl status_bar "$DEVICE" override --time '9:41' --batteryState charged --batteryLevel 100
           xcrun simctl spawn "$DEVICE" defaults write -g AVAudioSessionSilenceOutput -bool YES
+          if [ "${{ github.event.inputs.live_fm_check }}" = "true" ]; then
+            xcrun simctl spawn "$DEVICE" launchctl setenv APU_LIVE_FM_CHECK 1
+          else
+            xcrun simctl spawn "$DEVICE" launchctl setenv APU_LIVE_FM_CHECK 0
+          fi
           TEST_ONLY="-only-testing:ApuMusicTests"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TEST_ONLY="$TEST_ONLY -only-testing:ApuMusicUITests"
