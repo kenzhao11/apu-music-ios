@@ -16,6 +16,13 @@
 - 绿跑中间一次 run **50493681990 failure**：单测宿主 App 自动开播的 FM 事件混入 Origin 桩，导致既有 `testFmPostRequestsCarryOriginMatchingHost` 的 body 断言失败；根因是共享 `FmEventQueue` 使用可被单测替换的 `MusicAPI.apiSession`。`cc7d1ca` 固定共享队列走 `URLSession.shared` 后复跑通过，未改测试断言。
 - 交付：桌面 IPA 已更新为本次绿跑产物 `ApuMusic-0.1.0-build30-unsigned.ipa`（3,552,388 字节，SHA-256 `bb4f04361a7a02d5ff16390d605fc006615ca554242506b026919445ce999155`，包内 fr.kdns.kenmusic.apu / 0.1.0 / build30）；两张 build30 截图同步更新。未合 main，待 Ken 真机复验。
 
+### 审查返修 2（2026-12-19 第三轮，head `b4eb29d`）
+- 问题1（事件队列被坏事件永久堵死）：`MusicAPI.sendFmEvents` 非 2xx 改抛 `FmEventsHTTPError(statusCode:)`；`FmEventQueue` 遇到 400/404/413/422 丢弃本批、记错误日志并继续发下一批；403/429/5xx 与网络错误保留队列等下次补发。入队前校验 `spotify_id` 非空、非 `tmp--` 开头、event 仅白名单三种；pending 最多保留最新 300 条（加载旧队列时同样过滤/截断）。
+- 问题2（发现页已听/小勾不更新）：`started` 成功发送后调用 `FmWeeklyCache.markStarted`，按原始 tracks 序号把对应行 `heard_flags` 标 true、`heard_count` 加 1（重复 started 不重复加），并发通知让发现页/详情页立即刷新；发现页回到前台或从详情页返回时重新请求 `/fm/weekly`。单测覆盖成功发送后 `listenedCount` 加 1 且对应 `originalIndex` 行 heard 为 true、失败发送不误标。
+- 问题3（周唱片最后一首解析失败误显示听完）：`Player.continueAfterFailure` 中 `advanceAfterFailure` 返回 nil 时不再走 `finishWeekly()`；周唱片改为停止播放、`weeklyCompleted` 保持 false，`playbackMessage` 显示「X 首暂时放不了」（X 为本次失败且属于周唱片的曲目数，至少 1），不自动接普通 FM。只有正常播完最后一首才 `finishWeekly`。
+- 回归测试（先红后绿）：红 `eb6faa6` → run **50500661109 failure**（`FmEventsHTTPError` / Player 测试注入方法未定义，预期编译红）；修复 `b4eb29d` → run **50501351823 success**。全量单元 **160 条 0 失败 32.105s**（墙钟 33.298s）；`Build30DiscoverTests` **20 条 0 失败 0.948s**（含新增 8 条）；UI **14 条 0 失败 331.167s**；截图 **21 张 / 必填 17 页全过**（含 build30 发现页与周唱片详情）。既有测试未删、未跳过、断言未放宽。
+- 交付：桌面 `ApuMusic-0.1.0-build30-unsigned.ipa` 已更新为本次绿跑产物（3,560,894 字节，SHA-256 `a60edde90f0493749f37c39be33cf227e8213304e4ee1e1bc9f60ffae7335be6`，包内 fr.kdns.kenmusic.apu / 0.1.0 / build30）；两张 build30 截图同步更新。未合 main，等 Ken 真机试过再合。
+
 ## FM HTTP timeout/temporary 语义（2026-12-18，分支 `fix/fm-robust-playback`）
 - 复现：`POST /api/v1/playbacks` 或直连 `music.op.wiki` 返回 HTTP 503，响应体为 `timeout=true`、`error_code=temporary` 或 `availability_status=temporary`；旧实现按状态码先抛 `badServerResponse`，FM 误判为解析失败并上报 `fm/fail`。
 - 根因：iOS `playbackResponse` 在解析错误体前直接处理 408/429/5xx；直连兜底的创建/轮询也只检查 200，丢失服务端暂态语义。
