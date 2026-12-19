@@ -9,6 +9,13 @@
 - 线上验收（同一 App 请求路径，dispatch `live_fm_check=true`，测试耗时 0.602s）：用本周唱片第一首未听歌发 `started`，POST `/api/v1/fm/events` 返回 200；`GET /fm/weekly` 的 `heard_count` 由 **3 → 4**（`progress_index` 仍 18，证明只写 last_played_at / heard）。
 - 交付：unsigned IPA 已放桌面 `ApuMusic-0.1.0-build30-unsigned.ipa`（3,549,929 字节，SHA-256 `9ce7ff233be332ace848763f99e8a4ebeaedc14ceca2e4c78dbeb1c31901a973`，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / **build30**）；发现页/详情截图桌面 `ApuMusic-build30-发现页.png`、`ApuMusic-build30-周唱片详情.png`。未合 main，待 Ken 真机验（FM 播放事件、周唱片顺序/完成、频道过滤、发现页视觉）。
 
+### 复审修复（2026-12-19 审核开发打回，head `cc7d1ca`）
+- 问题1：FM 播放前 30 秒按「上一首」未上报 `manual_skip_early`。修复：`Player.previous()` 统一走 `stepBackward()`，退到上一首且 FM 模式下复用 `enqueueManualSkipEarlyIfNeeded`；>3 秒仍是回到本首开头，不误报。
+- 问题2：事件队列只在 `expensiveNetwork` 改变时补发；Wi‑Fi 断开再恢复时该值始终 false，前台停留时事件可能一直留在本地队列。修复：`NWPathMonitor` 更新同时看 `path.status`，只要恢复 `.satisfied` 就触发 `FmEventQueue.flush()`，与 expensive 是否变化无关；单测宿主不再把 App 后台 FM 事件混入 `apiSession` 测试桩（共享队列固定 `URLSession.shared`）。
+- 回归测试（先红后绿）：`6a173f0` 红 run **50493054281 failure**（新接口未定义，2 个编译错误）；修复 `84d2b55` + 隔离 `cc7d1ca`，绿 run **50495554446 success**。新增 2 条：`testPreviousWithinThirtySecondsReportsManualSkipEarly`（0.008s）、`testWifiReconnectFlushesQueuedFmEventsWhenExpensiveStaysFalse`（0.017s）。全量单元 **152 条 0 失败 29.777s**；UI **14 条 0 失败 339.960s**；live started 校验 0.173s 通过；截图 **21 张 / 必填 17 页全过**；既有 Origin 用例 `testFmPostRequests...` 通过（0.008s），既有 `testBuild24PlayerBackgroundUsesCoverArtMetal` 通过（25.055s）。
+- 绿跑中间一次 run **50493681990 failure**：单测宿主 App 自动开播的 FM 事件混入 Origin 桩，导致既有 `testFmPostRequestsCarryOriginMatchingHost` 的 body 断言失败；根因是共享 `FmEventQueue` 使用可被单测替换的 `MusicAPI.apiSession`。`cc7d1ca` 固定共享队列走 `URLSession.shared` 后复跑通过，未改测试断言。
+- 交付：桌面 IPA 已更新为本次绿跑产物 `ApuMusic-0.1.0-build30-unsigned.ipa`（3,552,388 字节，SHA-256 `bb4f04361a7a02d5ff16390d605fc006615ca554242506b026919445ce999155`，包内 fr.kdns.kenmusic.apu / 0.1.0 / build30）；两张 build30 截图同步更新。未合 main，待 Ken 真机复验。
+
 ## FM HTTP timeout/temporary 语义（2026-12-18，分支 `fix/fm-robust-playback`）
 - 复现：`POST /api/v1/playbacks` 或直连 `music.op.wiki` 返回 HTTP 503，响应体为 `timeout=true`、`error_code=temporary` 或 `availability_status=temporary`；旧实现按状态码先抛 `badServerResponse`，FM 误判为解析失败并上报 `fm/fail`。
 - 根因：iOS `playbackResponse` 在解析错误体前直接处理 408/429/5xx；直连兜底的创建/轮询也只检查 200，丢失服务端暂态语义。
