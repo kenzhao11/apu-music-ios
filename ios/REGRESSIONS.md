@@ -1,5 +1,8 @@
 # iOS 已修复问题
 
+## build31：CD 无损上限改为仅流量 + 播放解析带 net（分支 `fix/lossless-cellular-only-ios`，基于 build30 `feat/ios-fm-discover-b30` 6df1a48，build 31，未合 main）
+- 规则：服务端只在 `net=cellular` 时把 24bit/192k 等超 CD 音源压到 16bit/44.1–48k CD 无损；Wi-Fi/未带/未知不限。iOS 复用现有 `NWPathMonitor` 的 `expensiveNetwork`（`isExpensive || usesInterfaceType(.cellular)`，含热点），每次 `PlaybackResolver.prepare`/`prepareDirectOpWiki` 传 `networkHint`；`PlaybackRequest` 新增可选 `net`（仅 cellular 时编码，wifi/未知省略），返回的 Worker 音频 URL 附 `net=cellular`；预取记录 `cellular` 标志，网络模式变化时丢弃重取，切网后下一首生效。
+- 验证：按任务要求 iOS 只打 IPA、不跑云端测试；`ios-package-only` run **50647022349 success**（head `cb32591`），桌面 `ApuMusic-0.1.0-build31-unsigned.ipa`（3,617,078 字节，SHA-256 `9cdf92f937dc40ceee73f729529e992b921292fdda5faa6a0e828a70dabcd5ed`，CRC 通过，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / **build31**）。build 30→31（`project.yml` 三处）。真机流量/Wi-Fi 切换由 Ken 装包自验。
 ## build30：补「发现」页 + 本周黑胶 + 修 FM 写接口 403（分支 `feat/ios-fm-discover-b30`，基于 `origin/main 8b5a19f`，build 30，未合 main）
 - FM 写接口 403（Hark 实测无 Origin 返回 403）：`MusicAPI` 的所有 FM POST（`fm/fail`、`fm/events`）统一带同源 `Origin`，值由 API base 的 scheme+host（含非默认端口）拼出，不写死域名；换域名/端口自动跟随。UI 测试桩也按同源校验，缺/错 Origin 返回 403。
 - FM 播放事件（「已听」来源）：新增本地持久化 `FmEventQueue`（UserDefaults），只允许 `started` / `completed` / `manual_skip_early` 三种。`started` 每首 FM/周唱片歌真正出声（progress>0）只发一次；自然播完发 `completed`；前 30 秒手动切歌（下一首、周唱片点行、切普通频道、选其他歌）发 `manual_skip_early`。发送失败不打断播放，保留本地队列，恢复后按每批最多 20 条合并补发（入队、启动、回前台、切回 Wi-Fi 触发）；其他事件名不发送。
