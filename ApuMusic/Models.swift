@@ -1460,11 +1460,15 @@ struct PlaybackRequest: Encodable {
     var selectedId: String
     var quality: String
     var streamingMode: String? = nil
+    /// Only sent on mobile data: the Worker caps at CD lossless only when
+    /// net=cellular; Wi-Fi/unknown omits the key (= uncapped).
+    var net: String? = nil
     enum CodingKeys: String, CodingKey {
         case platform, query, quality
         case selectedId = "selected_id"
         case streamingMode = "streaming_mode"
         case includeCover = "include_cover"
+        case net
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1475,6 +1479,7 @@ struct PlaybackRequest: Encodable {
         try values.encode(quality, forKey: .quality)
         try values.encode(streamingMode, forKey: .streamingMode)
         try values.encode(false, forKey: .includeCover)
+        try values.encodeIfPresent(net, forKey: .net)
     }
 }
 struct PlaybackTask: Decodable {

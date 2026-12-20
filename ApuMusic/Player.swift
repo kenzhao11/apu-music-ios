@@ -312,6 +312,9 @@ final class Player: ObservableObject {
     @Published private(set) var cellularQualityPreference: CellularQualityPreference = AudioPreferences.cellularQuality
     /// build22: 当前是否为贵连接（流量/热点）。NWPathMonitor 更新，解析时评估。
     private var expensiveNetwork = false
+    /// Network hint posted on each fresh playback resolve: cellular only on
+    /// mobile data (expensive path), nil on Wi-Fi/unknown (= uncapped).
+    private var networkHint: String? { expensiveNetwork ? "cellular" : nil }
     private let pathMonitor = NWPathMonitor()
     @Published private(set) var currentQualityLabel: String = "无损"
     private var routeChangeObserver: NSObjectProtocol?
@@ -430,6 +433,7 @@ final class Player: ObservableObject {
     }
 
     private func shouldDiscardPrefetchedPlayback(_ prepared: PreparedPlayback, requested: PlaybackQuality) -> Bool {
+        if prepared.cellular != expensiveNetwork { return true }
         let tier = prepared.task.quality.flatMap(PlaybackQuality.init(rawValue:)) ?? .high
         if expensiveNetwork {
             return CellularQualityPolicy.shouldDiscardPrefetched(
@@ -854,7 +858,7 @@ final class Player: ObservableObject {
                 let prepared = try? await PlaybackResolver.prepare(
                     track: track, quality: .high, createTimeoutInterval: 8,
                     statusTimeoutInterval: 8, readyDeadlineSeconds: 8,
-                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: track))
+                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: track), net: self.networkHint)
                 self.fmPrefetchInFlight.remove(key)
                 guard let prepared, self.fmActive else { return }
                 self.fmPrefetched[key] = (prepared, .now)
@@ -939,10 +943,10 @@ final class Player: ObservableObject {
                         prepared = try await PlaybackResolver.prepare(
                             track: track, quality: .high, createTimeoutInterval: 8,
                             statusTimeoutInterval: 8, readyDeadlineSeconds: 8,
-                            ephemeralSelection: true)
+                            ephemeralSelection: true, net: self.networkHint)
                     } catch {
                         Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
-                        prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track)
+                        prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track, net: self.networkHint)
                     }
                 } else if self.fmActive, !forceEphemeral, let cached = self.fmPrefetched.removeValue(forKey: key),
                    cached.time.duration(to: .now) < FmPlaybackPolicy.prefetchTTL {
@@ -955,13 +959,13 @@ final class Player: ObservableObject {
                     do {
                         prepared = try await PlaybackResolver.prepare(
                             track: track, quality: .high, createTimeoutInterval: 8,
-                            statusTimeoutInterval: 8, readyDeadlineSeconds: 8)
+                            statusTimeoutInterval: 8, readyDeadlineSeconds: 8, net: self.networkHint)
                     } catch {
                         Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
-                        prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track)
+                        prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track, net: self.networkHint)
                     }
                 } else {
-                    prepared = try await Self.prepareWithBoundedRetries(track, ephemeralSelection: forceEphemeral, preferredTier: self.effectiveQuality(self.qualityTier))
+                    prepared = try await Self.prepareWithBoundedRetries(track, ephemeralSelection: forceEphemeral, preferredTier: self.effectiveQuality(self.qualityTier), net: self.networkHint)
                 }
                 guard !Task.isCancelled, self.selection == selected else { return }
                 self.activePlaybackTaskID = prepared.task.id
@@ -984,13 +988,13 @@ final class Player: ObservableObject {
         }
     }
 
-    private static func prepareWithBoundedRetries(_ track: Track, ephemeralSelection: Bool = false, preferredTier: PlaybackQuality) async throws -> PreparedPlayback {
+    private static func prepareWithBoundedRetries(_ track: Track, ephemeralSelection: Bool = false, preferredTier: PlaybackQuality, net: String? = nil) async throws -> PreparedPlayback {
         let preferred = preferredTier
         // 无损优先：3 秒内起播不了（或直接失败）就降到高品，不拖慢起播。
         if preferred == .lossless || preferred == .hires {
             do {
                 return try await PlaybackResolver.prepare(
-                    track: track, quality: preferred, createTimeoutInterval: 3, statusTimeoutInterval: 4, readyDeadlineSeconds: 3, overallDeadlineSeconds: 3, ephemeralSelection: ephemeralSelection)
+                    track: track, quality: preferred, createTimeoutInterval: 3, statusTimeoutInterval: 4, readyDeadlineSeconds: 3, overallDeadlineSeconds: 3, ephemeralSelection: ephemeralSelection, net: net)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 if (error as? PlaybackError)?.isUnplayable == true { throw error }
@@ -1000,7 +1004,7 @@ final class Player: ObservableObject {
         let firstTier: PlaybackQuality = (preferred == .lossless || preferred == .hires) ? .high : preferred
         var lastError: Error = PlaybackError.unavailable("无法播放当前歌曲")
         for attempt in 0..<2 {
-            do { return try await PlaybackResolver.prepare(track: track, quality: firstTier, ephemeralSelection: ephemeralSelection) }
+            do { return try await PlaybackResolver.prepare(track: track, quality: firstTier, ephemeralSelection: ephemeralSelection, net: net) }
             catch {
                 lastError = error
                 if Task.isCancelled { throw CancellationError() }
@@ -1525,7 +1529,7 @@ final class Player: ObservableObject {
             guard let self else { return }
             guard let prepared = try? await PlaybackResolver.prepare(
                     track: next, quality: effectiveQuality(qualityTier),
-                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: next)),
+                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: next), net: self.networkHint),
                   !Task.isCancelled else { return }
             self.prefetched = (key, prepared, .now)
             self.primeItem(prepared, key: key)

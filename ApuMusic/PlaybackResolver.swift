@@ -15,12 +15,13 @@ struct PlaybackTarget: Equatable {
     var selectedId: String
     var quality: PlaybackQuality
     var streamingMode: String?
+    var net: String?
 
     /// `ephemeralSelection` (build20): post the tmp-- ephemeral selected_id
     /// (from the track's platform source id) instead of its numeric row id,
     /// so the returned task stays D1-free at status/audio time even if the
     /// D1 row-read quota dies between prefetch and playback.
-    init(track: Track, quality: PlaybackQuality = .siteQuality, ephemeralSelection: Bool = false) {
+    init(track: Track, quality: PlaybackQuality = .siteQuality, ephemeralSelection: Bool = false, net: String? = nil) {
         self.platform = track.platform
         self.query = track.song
         if ephemeralSelection, let sourceId = track.sourceId, !sourceId.isEmpty, !track.platform.isEmpty {
@@ -29,6 +30,7 @@ struct PlaybackTarget: Equatable {
             self.selectedId = track.playbackSelectionID
         }
         self.quality = quality
+        self.net = net
         // The app always uses the backend's native `audio_url` and never the
         // website's WebAssembly packet transport, so it asks for the default
         // transport. This is the same native request the website makes when
@@ -38,7 +40,7 @@ struct PlaybackTarget: Equatable {
 
     var request: PlaybackRequest {
         PlaybackRequest(platform: platform, query: query, selectedId: selectedId,
-                        quality: quality.rawValue, streamingMode: streamingMode)
+                        quality: quality.rawValue, streamingMode: streamingMode, net: net)
     }
 }
 
@@ -46,6 +48,7 @@ struct PlaybackTarget: Equatable {
 struct PreparedPlayback {
     var task: PlaybackTask
     var audioURL: URL
+    var cellular: Bool = false
 }
 
 enum PlaybackResolver {
@@ -61,18 +64,18 @@ enum PlaybackResolver {
     static func prepare(track: Track, quality: PlaybackQuality = .siteQuality, forDownload: Bool = false,
                         createTimeoutInterval: TimeInterval = 30, statusTimeoutInterval: TimeInterval = 20,
                         readyDeadlineSeconds: Int64 = 240, overallDeadlineSeconds: TimeInterval? = nil,
-                        ephemeralSelection: Bool = false) async throws -> PreparedPlayback {
+                        ephemeralSelection: Bool = false, net: String? = nil) async throws -> PreparedPlayback {
         if let overallDeadlineSeconds {
             let deadline = ContinuousClock.now + .seconds(overallDeadlineSeconds)
             return try await withOverallDeadline(deadline) {
                 try await prepare(track: track, quality: quality, forDownload: forDownload,
                                   createTimeoutInterval: min(createTimeoutInterval, overallDeadlineSeconds), statusTimeoutInterval: statusTimeoutInterval,
                                   readyDeadlineSeconds: readyDeadlineSeconds, overallDeadlineSeconds: nil,
-                                  ephemeralSelection: ephemeralSelection)
+                                  ephemeralSelection: ephemeralSelection, net: net)
             }
         }
         let started = Date()
-        let target = PlaybackTarget(track: track, quality: quality, ephemeralSelection: ephemeralSelection)
+        let target = PlaybackTarget(track: track, quality: quality, ephemeralSelection: ephemeralSelection, net: net)
         let created = try await MusicAPI.createPlayback(target.request, timeoutInterval: createTimeoutInterval).task
         logger.info("playback prepare stage=create task=\(created.id, privacy: .private) state=\(created.status, privacy: .public) ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
         let waitStarted = Date()
@@ -80,12 +83,27 @@ enum PlaybackResolver {
         // `audio_url` only: `alac_source_url` is the web player's packet
         // transport, and no transcoding or substitute URL is used here.
         logger.info("playback prepare stage=ready task=\(ready.id, privacy: .private) state=\(ready.status, privacy: .public) wait_ms=\(Int(Date().timeIntervalSince(waitStarted) * 1000), privacy: .public)")
-        guard let url = ready.nativeAudioURL(relativeTo: MusicAPI.base) else {
+        guard let baseURL = ready.nativeAudioURL(relativeTo: MusicAPI.base) else {
             throw PlaybackError.unavailable(ready.error ?? "服务器没有返回可播放的音频地址。")
         }
+        let url = Self.appendingNetHint(baseURL, net: net)
         // One line per prepared playback, for on-device diagnosis.
         logger.info("selected_id=\(target.selectedId, privacy: .private) task=\(ready.id, privacy: .private) 音频已就绪")
-        return PreparedPlayback(task: ready, audioURL: url)
+        return PreparedPlayback(task: ready, audioURL: url, cellular: net == "cellular")
+    }
+
+    /// Append the network hint to the Worker audio endpoint (never to a direct
+    /// upstream URL). The Worker caps at CD lossless only on cellular.
+    private static func appendingNetHint(_ url: URL, net: String?) -> URL {
+        guard let net, !net.isEmpty,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        let path = components.path
+        guard path.hasSuffix("/audio") || path.hasSuffix("/audio/source") || path.hasSuffix("/audio/stream") else { return url }
+        var items = components.queryItems ?? []
+        items.removeAll { $0.name == "net" }
+        items.append(URLQueryItem(name: "net", value: net))
+        components.queryItems = items
+        return components.url ?? url
     }
 
     /// Races `operation` against `deadline`: whichever finishes first
@@ -119,7 +137,7 @@ enum PlaybackResolver {
     /// 网页 fm.js 的直连兜底：我们 Worker 的解析失败时，直接请求上游
     /// music.op.wiki 建任务并轮询（selected_id 用源站 song id，不带 tmp--）。
     /// 8 秒预算，和 FM 的 Worker 路径一致。
-    static func prepareDirectOpWiki(track: Track, quality: PlaybackQuality = .high) async throws -> PreparedPlayback {
+    static func prepareDirectOpWiki(track: Track, quality: PlaybackQuality = .high, net: String? = nil) async throws -> PreparedPlayback {
         guard let base = URL(string: "https://music.op.wiki") else {
             throw PlaybackError.unavailable("无法播放当前歌曲")
         }
@@ -128,7 +146,8 @@ enum PlaybackResolver {
             query: "\(track.song) \(track.singer)".trimmingCharacters(in: .whitespaces),
             selectedId: track.sourceId ?? track.id,
             quality: quality.rawValue,
-            streamingMode: nil)
+            streamingMode: nil,
+            net: net)
         var request = URLRequest(url: base.appendingPathComponent("api/v1/playbacks"), timeoutInterval: 8)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -145,7 +164,7 @@ enum PlaybackResolver {
             if task.isReadyForNativePlayback,
                let url = task.nativeAudioURL(relativeTo: base) {
                 logger.info("direct op.wiki ready task=\(task.id, privacy: .private) url_host=\(url.host() ?? "-", privacy: .public) url_path=\(url.path(), privacy: .public)")
-                return PreparedPlayback(task: task, audioURL: url)
+                return PreparedPlayback(task: task, audioURL: url, cellular: net == "cellular")
             }
             if let retryable = Self.directFallbackFailure(for: task) {
                 logger.error("direct op.wiki retryable task=\(task.id, privacy: .private) state=\(task.status, privacy: .public) timeout=\(task.timeout ?? false, privacy: .public)")
