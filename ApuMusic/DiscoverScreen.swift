@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// build30: Spotify 深色风发现页（场景频道 + 语种 + 本周黑胶），全屏打开。
-/// 配色：背景 #121212，卡片 #181818（按下 #282828），主文字白，次要 #b3b3b3，
-/// 强调色 #1DB954 只用于播放键、选中 chip、正在播的歌、进度条。不跟随系统浅色。
+/// Apple Music 风发现（浏览）页：顶部场景/语种 + 本周黑胶卡片，全屏或嵌入打开。
+/// 背景复用全局封面流动背景，强调色统一 AppleTokens.accent (#FF375F)；
+/// SpotifyTheme 仅保留旧标识符/测试兼容，其值全部指向 AppleTokens。
 private enum SpotifyTheme {
     // Apple Music redesign: legacy name kept for existing tests/identifiers,
     // every value now points at the shared Apple design tokens.
@@ -44,7 +44,16 @@ struct DiscoverScreen: View {
 
     var body: some View {
         ZStack {
-            (embedded ? Color.clear : SpotifyTheme.background).ignoresSafeArea()
+            if embedded {
+                Color.clear
+            } else {
+                GlobalAmbientBackground(
+                    artworkURL: player.current?.artworkURL(tier: "large"),
+                    fallbackURL: player.current?.artworkURL(tier: "medium"),
+                    isPlaying: player.isPlaying,
+                    scrim: true
+                )
+            }
             if let entry = detailEntry {
                 WeeklyDetailView(entry: entry, player: player, onBack: {
                     detailWeek = nil
@@ -83,7 +92,7 @@ struct DiscoverScreen: View {
 
     private var mainContent: some View {
         ZStack(alignment: .top) {
-            (embedded ? Color.clear : SpotifyTheme.background).ignoresSafeArea()
+            Color.clear
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     topBar

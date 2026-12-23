@@ -2,20 +2,15 @@ import QuartzCore
 import SwiftUI
 import UIKit
 
-/// 全屏 FM 页，对齐网站版（网易云黑胶页式）：模糊封面背景、黑胶唱片匀速旋转
-/// （Core Animation，暂停冻结在当前角度）、唱针落/抬、切歌 580ms 时序
-/// （抬针 150 → 滑出 140 → 滑入 140 → 落针 150）、点唱片切换歌词。
-/// 视觉时序独立编排，音频由 Player 立即切换，不被动画拖慢。
+/// 全屏 FM 页：Apple Music 风播放器外壳，背景复用全局封面流动背景
+/// （与主站/播放页同一套 GlobalAmbientBackground / CodaAmbientBackground，
+/// 换色 0.8 秒），中心大封面、点封面切换歌词；FM 选歌/预载/换源/上报逻辑不动。
 struct FmScreen: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
     @State private var displayedTrack: Track?
-    @State private var tonearmDown = false
-    @State private var recordOffset: CGFloat = 0
-    @State private var recordOpacity: Double = 1
     @State private var showingLyrics = false
     @State private var showingDiscover = false
-    @State private var switchTask: Task<Void, Never>?
 
     private var recordSize: CGFloat { min(UIScreen.main.bounds.width - 64, 340) }
 
@@ -64,11 +59,7 @@ struct FmScreen: View {
                 .accessibilityIdentifier("FM底部胶囊")
                 if player.weeklyCompleted {
                     Button("再听一遍") { player.replayWeekly() }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 9)
-                        .background(Capsule().fill(Color(red: 29 / 255, green: 185 / 255, blue: 84 / 255)))
+                        .buttonStyle(ApplePillButtonStyle())
                         .accessibilityIdentifier("FM再听一遍")
                 }
                 if !player.playbackMessage.isEmpty || (player.playbackFailed && !player.fmActive) {
@@ -113,39 +104,20 @@ struct FmScreen: View {
         .fullScreenCover(isPresented: $showingDiscover) {
             DiscoverScreen().environmentObject(player).preferredColorScheme(.dark)
         }
-        .onChange(of: player.current?.id) { _ in handleTrackChange() }
-        .onChange(of: player.isPlaying) { playing in
-            if switchTask == nil {
-                withAnimation(.easeOut(duration: 0.3)) { tonearmDown = playing }
-            }
+        .onChange(of: player.current?.id) { _ in
+            withAnimation(AppleTokens.Motion.spring) { displayedTrack = player.current }
         }
-        .onDisappear { switchTask?.cancel(); switchTask = nil }
     }
 
-    // MARK: - 背景（封面放大模糊 + 压暗，切歌淡入淡出）
+    // MARK: - 背景（与主站/播放页共用全局封面流动背景）
 
     private var background: some View {
-        // GeometryReader 强制背景层只占容器尺寸：ZStack 子元素尺寸会反向撑大容器。
-        GeometryReader { geometry in
-            ZStack {
-                Color.black
-                if let displayedTrack {
-                    Artwork(url: displayedTrack.artworkURL(tier: "large"),
-                            fallbackURL: displayedTrack.artworkURL(tier: "medium"),
-                            size: 520,
-                            track: displayedTrack)
-                        .blur(radius: 36)
-                        .opacity(0.5)
-                        .id(displayedTrack.id)
-                        .transition(.opacity)
-                }
-                Color.black.opacity(0.5)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .clipped()
-        }
-        .animation(.easeInOut(duration: 0.45), value: displayedTrack?.id)
-        .ignoresSafeArea()
+        GlobalAmbientBackground(
+            artworkURL: displayedTrack?.artworkURL(tier: "large") ?? player.current?.artworkURL(tier: "large"),
+            fallbackURL: displayedTrack?.artworkURL(tier: "medium") ?? player.current?.artworkURL(tier: "medium"),
+            isPlaying: player.isPlaying,
+            scrim: false
+        )
     }
 
     // MARK: - 唱片 + 唱针 / 歌词
@@ -165,8 +137,6 @@ struct FmScreen: View {
                     .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge, style: .continuous).stroke(AppleTokens.coverRing, lineWidth: 0.5))
                     .shadow(color: .black.opacity(0.45), radius: 26, y: 14)
-                    .offset(x: recordOffset)
-                    .opacity(recordOpacity)
                     .frame(width: recordSize, height: recordSize)
             }
         }
@@ -178,55 +148,6 @@ struct FmScreen: View {
         .onTapGesture {
             if player.lyrics.hasLyrics { showingLyrics.toggle() }
         }
-    }
-
-    private var recordFace: some View {
-        ZStack {
-            Circle()
-                .fill(Color.black)
-            ForEach(1...5, id: \.self) { ring in
-                Circle()
-                    .stroke(Color.white.opacity(0.07), lineWidth: 1)
-                    .padding(CGFloat(ring) * recordSize * 0.055)
-            }
-            Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                .padding(2)
-            Artwork(url: displayedTrack?.artworkURL(tier: "large"),
-                    fallbackURL: displayedTrack?.artworkURL(tier: "medium"),
-                    size: recordSize * 0.62,
-                    track: displayedTrack)
-                .clipShape(Circle())
-            Circle()
-                .fill(Color(white: 0.75))
-                .frame(width: 10, height: 10)
-        }
-        .shadow(color: .black.opacity(0.6), radius: 18, y: 10)
-    }
-
-    private var tonearm: some View {
-        ZStack(alignment: .topTrailing) {
-            Capsule()
-                .fill(LinearGradient(colors: [Color(white: 0.45), Color(white: 0.92), Color(white: 0.4)],
-                                     startPoint: .leading, endPoint: .trailing))
-                .frame(width: 6, height: recordSize * 0.62)
-                .padding(.top, 24)
-                .rotationEffect(.degrees(17), anchor: .top)
-            Capsule()
-                .fill(LinearGradient(colors: [Color(white: 0.22), Color.black],
-                                     startPoint: .top, endPoint: .bottom))
-                .frame(width: 14, height: 32)
-                .rotationEffect(.degrees(24))
-                .offset(x: -recordSize * 0.13, y: recordSize * 0.52)
-            Circle()
-                .fill(RadialGradient(colors: [Color(white: 0.96), Color(white: 0.55), Color(white: 0.3)],
-                                     center: .topLeading, startRadius: 2, endRadius: 16))
-                .frame(width: 28, height: 28)
-                .shadow(color: .black.opacity(0.5), radius: 4, y: 3)
-        }
-        .frame(width: 150, height: recordSize * 0.72)
-        .rotationEffect(.degrees(tonearmDown ? 0 : -40), anchor: UnitPoint(x: 0.82, y: 0.06))
-        .accessibilityHidden(true)
     }
 
     // MARK: - 歌名/歌手与控制
@@ -293,85 +214,6 @@ struct FmScreen: View {
         .appleGlass(cornerRadius: AppleTokens.Radius.pill)
     }
 
-    // MARK: - 切歌时序（580ms 独立编排，不阻塞音频）
-
-    private func handleTrackChange() {
-        guard let current = player.current else {
-            displayedTrack = nil
-            return
-        }
-        guard let existingTrack = displayedTrack, existingTrack.id != current.id else {
-            if displayedTrack?.id != current.id { displayedTrack = current }
-            return
-        }
-        let newTrack = current
-        switchTask?.cancel()
-        switchTask = Task { @MainActor in
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                recordOffset = 0
-                recordOpacity = 1
-            }
-            withAnimation(.easeOut(duration: 0.15)) { tonearmDown = false }
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.14)) {
-                recordOffset = -(recordSize + 60)
-                recordOpacity = 0
-            }
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled else { return }
-            withTransaction(transaction) {
-                displayedTrack = newTrack
-                recordOffset = recordSize + 60
-                recordOpacity = 0
-            }
-            withAnimation(.easeOut(duration: 0.14)) {
-                recordOffset = 0
-                recordOpacity = 1
-            }
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.15)) {
-                tonearmDown = player.isPlaying
-            }
-            switchTask = nil
-        }
-    }
-}
-
-/// 黑胶旋转：Core Animation 转 layer，暂停时冻结在当前角度（不回弹 0 度），
-/// 恢复时从当前角度继续。内容是托管的 SwiftUI 唱面。
-private struct VinylDisc<Content: View>: UIViewRepresentable {
-    var spinning: Bool
-    var content: Content
-
-    init(spinning: Bool, @ViewBuilder content: () -> Content) {
-        self.spinning = spinning
-        self.content = content()
-    }
-
-    final class Coordinator {
-        var host: UIHostingController<AnyView>?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> DiscHostingView {
-        let view = DiscHostingView()
-        let host = UIHostingController(rootView: AnyView(content))
-        host.view.backgroundColor = .clear
-        view.hostingController = host
-        view.addSubview(host.view)
-        context.coordinator.host = host
-        return view
-    }
-
-    func updateUIView(_ uiView: DiscHostingView, context: Context) {
-        context.coordinator.host?.rootView = AnyView(content)
-        uiView.updateSpinning(spinning)
-    }
 }
 
 /// CATransform3D 的 Z 轴旋转角：与 CATransform3DMakeRotation 同号
@@ -379,39 +221,5 @@ private struct VinylDisc<Content: View>: UIViewRepresentable {
 enum FmDiscAngle {
     static func angle(from transform: CATransform3D) -> Double {
         atan2(-Double(transform.m21), Double(transform.m11))
-    }
-}
-
-private final class DiscHostingView: UIView {
-    var hostingController: UIHostingController<AnyView>?
-    private var spinning = false
-    private static let spinKey = "apu.fm.spin"
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        hostingController?.view.frame = bounds
-    }
-
-    func updateSpinning(_ spinning: Bool) {
-        guard spinning != self.spinning else { return }
-        self.spinning = spinning
-        let angle = currentAngle()
-        layer.removeAnimation(forKey: Self.spinKey)
-        layer.transform = CATransform3DMakeRotation(CGFloat(angle), 0, 0, 1)
-        guard spinning else { return }
-        let animation = CABasicAnimation(keyPath: "transform.rotation.z")
-        animation.fromValue = angle
-        animation.toValue = angle + 2 * Double.pi
-        animation.duration = 18
-        animation.repeatCount = .infinity
-        animation.isRemovedOnCompletion = false
-        animation.fillMode = .forwards
-        animation.timingFunction = CAMediaTimingFunction(name: .linear)
-        layer.add(animation, forKey: Self.spinKey)
-    }
-
-    private func currentAngle() -> Double {
-        let transform = layer.presentation()?.transform ?? layer.transform
-        return FmDiscAngle.angle(from: transform)
     }
 }

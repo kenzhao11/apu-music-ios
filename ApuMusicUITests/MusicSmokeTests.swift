@@ -20,7 +20,7 @@ final class MusicSmokeTests: XCTestCase {
     /// build21: 从搜索页打开 Hello 并等它进入播放（旧首页入口已移除，
     /// 播放相关断言保持不变，只是入场路径换成搜索标签）。
     private func openHelloFromSearch() {
-        app.buttons["导航-搜索"].tap()
+        app.buttons["搜索按钮"].tap()
         let searchField = app.descendants(matching: .any)["搜索输入框"]
         XCTAssertTrue(searchField.waitForExistence(timeout: 8))
         // 先主动点一下输入框建立焦点，再等键盘：仅依赖 focusOnOpen 在模拟器
@@ -34,26 +34,30 @@ final class MusicSmokeTests: XCTestCase {
         firstHello.tap()
     }
 
-    /// build21: 标签栏只有 FM/搜索/我的收藏三个；默认停在 FM 且冷启动自动开播。
+    /// Apple Music 改版：标签栏 首页/发现/资料库 + 独立搜索圆钮；冷启动默认首页并自动开播 FM。
     func testBuild21TabBarHasThreeTabsDefaultsToFmAndColdStartPlays() {
-        // 冷启动默认 FM 页（不再是首页），且无需点任何按钮就已开播。
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["导航-首页"].exists)
+        XCTAssertTrue(app.buttons["导航-发现"].exists)
+        XCTAssertTrue(app.buttons["导航-资料库"].exists)
+        XCTAssertTrue(app.buttons["搜索按钮"].exists)
+        XCTAssertFalse(app.buttons["导航-FM"].exists, "FM 不再是标签")
+        XCTAssertFalse(app.buttons["导航-搜索"].exists, "搜索改为独立圆钮")
+        let fmCard = app.buttons["首页FM卡"]
+        XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
+        fmCard.tap()
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 8))
         let playPause = app.buttons["FM播放控制"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 8))
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
         wait(for: [playing], timeout: 15)
         screenshot("FM入口")
-
-        XCTAssertTrue(app.buttons["导航-FM"].exists)
-        XCTAssertTrue(app.buttons["导航-搜索"].exists)
-        XCTAssertTrue(app.buttons["我的收藏"].exists)
-        XCTAssertFalse(app.buttons["导航-首页"].exists, "首页标签必须从标签栏移除")
     }
 
     func testHomeRecommendationsAndSearchResultsAndPlayback() {
         // build21 入场改版：冷启动默认 FM，先切搜索标签再走原搜索→播放断言。
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 15))
-        app.buttons["导航-搜索"].tap()
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
+        app.buttons["搜索按钮"].tap()
         let searchField = app.descendants(matching: .any)["搜索输入框"]
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -89,8 +93,8 @@ final class MusicSmokeTests: XCTestCase {
 
     func testBuild11SearchEntryFocusBestArtistAndCancel() {
         // build21: 首页已不在标签栏，搜索从搜索标签进入；取消回到默认 FM 标签。
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 15))
-        app.buttons["导航-搜索"].tap()
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
+        app.buttons["搜索按钮"].tap()
         let field = app.descendants(matching: .any)["搜索输入框"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertTrue(field.isHittable)
@@ -99,7 +103,7 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["最佳艺人结果"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons.matching(identifier: "歌曲-Hello").firstMatch.waitForExistence(timeout: 12))
         app.buttons["取消搜索"].tap()
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 5))
     }
 
     func testBuild11LyricsControlsOmitTrackNavigation() {
@@ -128,14 +132,12 @@ final class MusicSmokeTests: XCTestCase {
     }
 
     func testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics() {
-        // build21: FM 是冷启动默认标签，先等它出现再走原断言（点 FM 标签仍保留）。
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 15))
-        let fmTab = app.buttons["导航-FM"]
-        XCTAssertTrue(fmTab.waitForExistence(timeout: 5))
-        screenshot("FM入口")
-
-        fmTab.tap()
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 5))
+        // Apple Music 改版：FM 从首页大卡进入（不再是标签）。
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
+        let fmCard = app.buttons["首页FM卡"]
+        XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
+        fmCard.tap()
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 8))
         let playPause = app.buttons["FM播放控制"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 8))
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
@@ -180,7 +182,11 @@ final class MusicSmokeTests: XCTestCase {
 
     /// build30: 发现页 + 本周黑胶卡片 + 周唱片详情；截图验收且关键文字不被截断/不与播放键重叠。
     func testBuild30DiscoverPageAndWeeklyDetail() {
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
+        let fmCard = app.buttons["首页FM卡"]
+        XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
+        fmCard.tap()
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 8))
         let discoverButton = app.buttons["FM发现按钮"]
         XCTAssertTrue(discoverButton.waitForExistence(timeout: 10))
         XCTAssertTrue(discoverButton.isHittable)
@@ -236,15 +242,15 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["发现标题"].waitForExistence(timeout: 5))
         app.buttons["发现返回"].tap()
         XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["导航-FM"].exists)
+        XCTAssertFalse(app.buttons["导航-FM"].exists, "FM 不应再作为标签出现")
     }
 
     func testLibraryImportedPlaylistDetails() {
         app.launchArguments += ["--uitesting-playlist"]
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 5))
-        app.buttons["我的收藏"].tap()
+        XCTAssertTrue(app.buttons["导航-资料库"].waitForExistence(timeout: 5))
+        app.buttons["导航-资料库"].tap()
         XCTAssertTrue(app.staticTexts["Spotify 喜欢的歌曲"].waitForExistence(timeout: 12))
         screenshot("我的收藏")
         app.staticTexts["Spotify 喜欢的歌曲"].tap()
@@ -319,8 +325,8 @@ final class MusicSmokeTests: XCTestCase {
 
     func testBuild24LibraryLandscapeShowsCoverFlow() {
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
-        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 8))
-        app.buttons["我的收藏"].tap()
+        XCTAssertTrue(app.buttons["导航-资料库"].waitForExistence(timeout: 8))
+        app.buttons["导航-资料库"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["我的收藏页面"].waitForExistence(timeout: 8))
         XCUIDevice.shared.orientation = .landscapeLeft
         let coverFlow = app.descendants(matching: .any)["CodaCoverFlow"]
@@ -338,8 +344,8 @@ final class MusicSmokeTests: XCTestCase {
     }
 
     func testBuild24SettingsShowsBundleVersion() {
-        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 8))
-        app.buttons["我的收藏"].tap()
+        XCTAssertTrue(app.buttons["导航-资料库"].waitForExistence(timeout: 8))
+        app.buttons["导航-资料库"].tap()
         let settings = app.buttons["音频设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         settings.tap()
@@ -428,8 +434,8 @@ final class MusicSmokeTests: XCTestCase {
 
     func testBuild25LibraryLandscapeRotationChangesGeometry() {
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
-        XCTAssertTrue(app.buttons["我的收藏"].waitForExistence(timeout: 8))
-        app.buttons["我的收藏"].tap()
+        XCTAssertTrue(app.buttons["导航-资料库"].waitForExistence(timeout: 8))
+        app.buttons["导航-资料库"].tap()
         let page = app.descendants(matching: .any)["我的收藏页面"]
         XCTAssertTrue(page.waitForExistence(timeout: 8))
         let before = page.frame

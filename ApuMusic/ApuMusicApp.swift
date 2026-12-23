@@ -23,8 +23,8 @@ struct ApuMusicApp: App {
 }
 
 private enum ApuTheme {
-    static let background = Color.black
-    static let accent = Color(red: 0.0, green: 0.87, blue: 0.90)
+    static let background = AppleTokens.Ambient.fallback
+    static let accent = AppleTokens.accent
 }
 
 struct MusicShell: View {
@@ -243,6 +243,10 @@ struct HomeScreen: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 30) {
+                    Text("首页")
+                        .font(.system(size: AppleTokens.Typography.pageTitle, weight: .bold))
+                        .foregroundStyle(AppleTokens.Text.primary)
+                        .accessibilityIdentifier("首页标题")
                     HStack(spacing: 10) {
                         Image("ApuMascot")
                             .resizable()
@@ -354,7 +358,6 @@ struct HomeScreen: View {
             }
         }
         .background(Color.clear)
-        .accessibilityIdentifier("首页")
     }
     private func sectionTitle(_ title: String, trailing: String) -> some View {
         HStack {
