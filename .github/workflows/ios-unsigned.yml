@@ -167,6 +167,8 @@ jobs:
             coda-simulator.log
             unit-tests-build.log
             api-stub.log
+            player-cover-transition.mov
+            player-cover-transition.log
           retention-days: 14
 
       - name: Upload build log on failure
