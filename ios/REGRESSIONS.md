@@ -1,5 +1,12 @@
 # iOS 已修复问题
 
+## build33：后台打断后恢复播放（分支 `fix/ios-audio-interruption`，基于 `origin/main a8870d3`，build 33，未合 main）
+- 复现：播放中触发系统打断（导航播报、打开抖音等占用音频会话）后，打断结束音乐不恢复。根因：`Player` 只监听 `routeChangeNotification`，没有监听 `AVAudioSession.interruptionNotification`，也没有记录打断前是否在播放。
+- 修复：新增 `AudioInterruptionState` 记录打断前播放意图与打断期间用户手动暂停；`Player` 监听打断通知，`.began` 记录 `wantsPlayback || isPlaying`，`.ended` 时若打断前在播放且用户未手动暂停，后台线程 `AVAudioSession.setActive(true)` 后主线程恢复 `engine.play()`（引擎为空走 `play()`）；不恢复时保持暂停。新增 `AudioInterruptionTests` 5 条覆盖导航/其它 App 无 `.shouldResume` 仍恢复、原本暂停不恢复、手动暂停不恢复、重复 began、未 began 的 ended。
+- 构建号：`project.yml` 三处 31→33（跳过 build32 给 Apple Music 改版包）。
+- 验证：待 CI。
+
+
 ## build31：CD 无损上限改为仅流量 + 播放解析带 net（分支 `fix/lossless-cellular-only-ios`，基于 build30 `feat/ios-fm-discover-b30` 6df1a48，build 31，未合 main）
 - 规则：服务端只在 `net=cellular` 时把 24bit/192k 等超 CD 音源压到 16bit/44.1–48k CD 无损；Wi-Fi/未带/未知不限。iOS 复用现有 `NWPathMonitor` 的 `expensiveNetwork`（`isExpensive || usesInterfaceType(.cellular)`，含热点），每次 `PlaybackResolver.prepare`/`prepareDirectOpWiki` 传 `networkHint`；`PlaybackRequest` 新增可选 `net`（仅 cellular 时编码，wifi/未知省略），返回的 Worker 音频 URL 附 `net=cellular`；预取记录 `cellular` 标志，网络模式变化时丢弃重取，切网后下一首生效。
 - 验证：按任务要求 iOS 只打 IPA、不跑云端测试；`ios-package-only` run **50647022349 success**（head `cb32591`），桌面 `ApuMusic-0.1.0-build31-unsigned.ipa`（3,617,078 字节，SHA-256 `9cdf92f937dc40ceee73f729529e992b921292fdda5faa6a0e828a70dabcd5ed`，CRC 通过，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / **build31**）。build 30→31（`project.yml` 三处）。真机流量/Wi-Fi 切换由 Ken 装包自验。

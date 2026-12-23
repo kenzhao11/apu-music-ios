@@ -318,6 +318,8 @@ final class Player: ObservableObject {
     private let pathMonitor = NWPathMonitor()
     @Published private(set) var currentQualityLabel: String = "无损"
     private var routeChangeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var interruptionState = AudioInterruptionState()
     /// 异步加载到的 item 时长（绝不在主线程同步读 item.duration——远程
     /// 资产的同步时长加载会堵住主线程，真机上就是「就绪后十几秒卡顿」）。
     private var loadedItemDuration: Double = 0
@@ -348,6 +350,10 @@ final class Player: ObservableObject {
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.applyAudioEffectToCurrentItem() }
         }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            Task { @MainActor in self?.handleAudioInterruption(note) }
+        }
         if monitorNetwork { startPathMonitor() }
         MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in Task { await self?.play() }; return .success }
         MPRemoteCommandCenter.shared().pauseCommand.addTarget { [weak self] _ in Task { await self?.pause() }; return .success }
@@ -359,6 +365,47 @@ final class Player: ObservableObject {
             Task { await self?.seek(to: position) }
             return .success
         }
+    }
+
+    /// Navigation prompts / other apps take the audio session away with an
+    /// interruption. Resume only when playback was active before it began and
+    /// the user did not pause during it; reactivate the session off-main first.
+    @MainActor private func handleAudioInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+        let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+        switch type {
+        case .began:
+            interruptionState.began(wasPlaying: wantsPlayback || isPlaying)
+            Self.logger.info("audio interruption began active=\(interruptionState.shouldResume, privacy: .public)")
+        case .ended:
+            let shouldResume = interruptionState.ended(shouldResumeOption: options.contains(.shouldResume))
+            Self.logger.info("audio interruption ended resume=\(shouldResume, privacy: .public) systemShouldResume=\(options.contains(.shouldResume), privacy: .public)")
+            guard shouldResume else { return }
+            Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    try AVAudioSession.sharedInstance().setActive(true)
+                } catch {
+                    Self.logger.error("audio interruption reactivate failed: \(String(reflecting: error as NSError), privacy: .private)")
+                }
+                await MainActor.run { [weak self] in
+                    self?.resumeAfterInterruption()
+                }
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    private func resumeAfterInterruption() {
+        guard !interruptionState.interrupted, wantsPlayback else { return }
+        if engine != nil {
+            startEngine()
+        } else {
+            play()
+        }
+        Self.logger.info("audio interruption resumed playback")
     }
 
     /// AVAudioSession 在启动时后台只配一次（主线程同步 setActive 会堵死主线程）。
@@ -1342,6 +1389,7 @@ final class Player: ObservableObject {
     }
     func pause() {
         wantsPlayback = false
+        interruptionState.userPaused()
         cancelFmSoundWatchdog()  // 用户主动暂停不算“没出声失败”，不跳歌
         engine?.pause()
         if isPlaying { isPlaying = false }
