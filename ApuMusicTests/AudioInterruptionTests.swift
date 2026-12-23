@@ -24,6 +24,43 @@ final class AudioInterruptionTests: XCTestCase {
         XCTAssertFalse(policy.pausesFmWatchdog)
     }
 
+    func testPlayingWithoutShouldResumeResumesAtExactlySixtySeconds() {
+        var policy = AudioInterruptionPolicy()
+        policy.began(wasPlaying: true, at: start)
+        XCTAssertTrue(policy.ended(at: start.addingTimeInterval(60), options: []))
+    }
+
+    func testDelayedSessionActivationDoesNotPlayAfterUserPause() async {
+        var policy = AudioInterruptionPolicy()
+        policy.began(wasPlaying: true, at: start)
+        XCTAssertTrue(policy.ended(at: start.addingTimeInterval(5), options: [.shouldResume]))
+
+        var wantsPlayback = true
+        var playCount = 0
+        let activationCompleted = expectation(description: "session activation completes")
+        let activationCompletion: () -> Void = {
+            if AudioInterruptionPolicy.shouldContinuePlaybackAfterActivation(wantsPlayback: wantsPlayback) {
+                playCount += 1
+            }
+            activationCompleted.fulfill()
+        }
+
+        wantsPlayback = false // User pauses from Control Center before activation completes.
+        activationCompletion()
+        await fulfillment(of: [activationCompleted], timeout: 1)
+
+        XCTAssertEqual(playCount, 0)
+        XCTAssertFalse(wantsPlayback)
+    }
+
+    func testMediaServicesResetPreservesPausedIntentAndPlaybackPosition() {
+        let position = 42.5
+        let reset = AudioInterruptionPolicy.mediaServicesResetPlan(wantsPlayback: false, position: position)
+
+        XCTAssertFalse(reset.shouldResume)
+        XCTAssertEqual(reset.position, position)
+    }
+
     func testPlayingWithoutShouldResumeDoesNotResumeAfterNinetySeconds() {
         var policy = AudioInterruptionPolicy()
         policy.began(wasPlaying: true, at: start)
