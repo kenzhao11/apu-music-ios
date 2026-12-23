@@ -1,10 +1,11 @@
 # iOS 已修复问题
 
-## build33：后台打断后恢复播放（分支 `fix/ios-audio-interruption`，基于 `origin/main a8870d3`，build 33，未合 main）
-- 复现：播放中触发系统打断（导航播报、打开抖音等占用音频会话）后，打断结束音乐不恢复。根因：`Player` 只监听 `routeChangeNotification`，没有监听 `AVAudioSession.interruptionNotification`，也没有记录打断前是否在播放。
-- 修复：新增 `AudioInterruptionState` 记录打断前播放意图与打断期间用户手动暂停；`Player` 监听打断通知，`.began` 记录 `wantsPlayback || isPlaying`，`.ended` 时若打断前在播放且用户未手动暂停，后台线程 `AVAudioSession.setActive(true)` 后主线程恢复 `engine.play()`（引擎为空走 `play()`）；不恢复时保持暂停。新增 `AudioInterruptionTests` 5 条覆盖导航/其它 App 无 `.shouldResume` 仍恢复、原本暂停不恢复、手动暂停不恢复、重复 began、未 began 的 ended。
-- 构建号：`project.yml` 三处 31→33（跳过 build32 给 Apple Music 改版包）。
-- 验证：待 CI。
+## build33：后台打断/路由/媒体服务重置修复（分支 `fix/ios-audio-interruption`，基于 `origin/main a8870d3`，build 33，未合 main）
+- 复现：导航播报/抖音小红书等打断后不恢复；拔耳机后可能外放；media services reset 后未重建。
+- 修复：新增 `AudioInterruptionPolicy`：`began` 记录 `wantsPlayback && isPlaying` 与时间，`isPlaying=false`+刷新锁屏+取消 FM 看门狗，保留 `wantsPlayback`；`ended` 时在播且 `.shouldResume` 恢复，无 `.shouldResume` 但打断 ≤60 秒也恢复（常量 `maxUnconditionalResumeSeconds=60`），>60 秒或打断中用户暂停不恢复；`wasSuspended`（`AVAudioSession.InterruptionReason.appWasSuspended`）直接忽略。重新激活在工作线程 `setActive(true)` 后回主线程播放；`AudioSessionGate` 改为 category 只配一次、active 可多次；`play()` 在会话未激活时先异步激活再播。`AudioRouteChangePolicy`：`oldDeviceUnavailable` 暂停不外放、`newDeviceAvailable` 不自动播、其他重套音效。新增 `mediaServicesWereResetNotification` 处理：重配会话、重建当前歌，按 `pendingRebuildPosition` 恢复进度。
+- 构建号：`project.yml` 三处 31→33（Hark 后续消息指定跳过已占用的 build32；详细指令写 32，待确认）。
+- 测试：`AudioInterruptionTests` 10 条覆盖 60 秒常量、shouldResume/30 秒/90 秒、原本暂停、打断中暂停、appWasSuspended、FM 看门狗抑制、路由策略与 gate 多次激活。
+- 验证：待 CI；真机实测（高德/苹果地图/抖音/小红书/来电/Siri/拔耳机/锁屏 30 分钟/FM）需 Hark Pinky 执行。
 
 
 ## build31：CD 无损上限改为仅流量 + 播放解析带 net（分支 `fix/lossless-cellular-only-ios`，基于 build30 `feat/ios-fm-discover-b30` 6df1a48，build 31，未合 main）
