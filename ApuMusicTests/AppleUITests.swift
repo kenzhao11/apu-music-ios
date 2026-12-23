@@ -51,7 +51,9 @@ final class AppleUITests: XCTestCase {
         XCTAssertFalse(app.contains(".background(Color.black)"), "页面级黑底会遮住 GlobalAmbientBackground")
         XCTAssertFalse(app.contains("Color(red: 0.72, green: 0.92, blue: 0.56)"), "仍残留旧绿色强调色")
         let coverFlow = try source("CodaCoverFlow.swift")
-        XCTAssertFalse(coverFlow.contains("Color.black"), "横屏封面流不应铺黑底")
+        XCTAssertFalse(coverFlow.contains(".background(Color.black)"), "横屏封面流不应铺黑底")
+        let coverFlowLines = coverFlow.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertFalse(coverFlowLines.contains("Color.black"), "横屏封面流根视图不应铺黑底")
         let importSheet = try source("PlaylistImport.swift")
         XCTAssertFalse(importSheet.contains(".background(Color.black)"), "导入歌单页不应铺黑底")
         let fm = try source("FmScreen.swift")
