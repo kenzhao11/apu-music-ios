@@ -1,4 +1,11 @@
 # iOS 已修复问题
+
+## Hark 三项复审返修（2026-12-23，开发中，未验收）
+- 根因：播放器通过 sheet 跨展示层共享 matchedGeometryEffect，不能形成封面转场；无损标签硬编码 24-bit；fmLikedAtMS 插入位置截断了 selectFmChannel 的 @discardableResult。
+- 测试先行：2734e7f；独立 Intel 红测分支 fix/apple-ui-hark-three-red @4a63371，run 51335310254 **failure**，失败日志确认 AppleUITests 找不到尚未实现的 PlaybackQualityDetail（预期编译红）。
+- 本地待验证修复：MusicShell 同层播放器叠层与显式关闭；读取当前 AVAsset 源格式的位深/采样率，未知只显示无损；归还频道方法标注。新增模拟器打开/下拉关闭与录屏用例，录像由测试桩启动 simctl recordVideo（无音频）。既有测试/断言保留。
+- 旧产品 396fc6a 的完整 run 51333920525 仍进行中；其截图/IPA仅能说明旧产品，不能替代本轮新 head。最终须提供单测/UI数、并排截图、2秒转场视频、IPA Info.plist build32。尚未合 main，未部署，未真机测试。
+
 ## build32：Apple Music 全量改版（分支 `feat/apple-ui-ios`，基于 build31 `main a8870d3`，build 32，未合 main）
 - 规范：`docs/apple-ui/阶段0_apple-ui.md`（三端 tokens 唯一来源）；iOS token 落在 `ApuMusic/AppleDesignTokens.swift`（颜色/玻璃/字号/圆角/动效/背景参数），Android 对齐同文件。
 - 实现：新增 `GlobalAmbientBackground`（复用 `CodaAmbientBackground` Metal 流动与 0.8s 换色，跟当前播放封面，暂停/后台/减少动态效果停渲染）；新增 `appleGlass` / `ApplePillButtonStyle` / `AppleCircleGlassButtonStyle`（iOS 26+ 系统 Liquid Glass，iOS 16–25 `.ultraThinMaterial` + rgba(34,34,38,0.74)/描边/高光/阴影模拟）；`MusicShell` 改为首页/发现/资料库三标签 + 独立圆形搜索按钮，底部与迷你播放条改毛玻璃，全局背景跟歌；`HomeScreen` 增加 APU FM 大卡；`DiscoverScreen` 去除 Spotify 绿/黑主题改用 Apple tokens、支持嵌入为「发现」；`FmScreen` 去掉黑胶唱片机与唱针，改为大封面 + 不想听/暂停/下一首/红心 + 频道/本周黑胶/歌词三胶囊（选歌/预载/换源/上报逻辑未动）；build 31→32（project.yml 三处）。

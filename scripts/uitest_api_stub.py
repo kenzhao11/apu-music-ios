@@ -6,6 +6,10 @@ import re
 import struct
 import sys
 import zlib
+import signal
+import subprocess
+
+TRANSITION_RECORDING = None
 
 
 ART_BASE = "http://127.0.0.1:18765/api/v1/art"
@@ -166,6 +170,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         route = url.path
+        if route == "/test-only/transition/start":
+            global TRANSITION_RECORDING
+            if TRANSITION_RECORDING is not None:
+                return self.send_json({"error": "recording already active"}, status=409)
+            TRANSITION_RECORDING = subprocess.Popen([
+                "xcrun", "simctl", "io", "booted", "recordVideo", "--codec=h264",
+                "--force", "player-cover-transition.mov"
+            ], stdout=subprocess.DEVNULL, stderr=open("player-cover-transition.log", "w"))
+            return self.send_json({"ok": True})
+        if route == "/test-only/transition/stop":
+            if TRANSITION_RECORDING is None:
+                return self.send_json({"error": "recording not started"}, status=409)
+            process = TRANSITION_RECORDING
+            process.send_signal(signal.SIGINT)
+            try:
+                code = process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                return self.send_json({"error": "recorder did not finish"}, status=500)
+            TRANSITION_RECORDING = None
+            return self.send_json({"ok": code == 0}, status=200 if code == 0 else 500)
         if route == "/health" or route == "/api/v1/health":
             return self.send_json({"ok": True})
         if route.startswith("/api/v1/art/"):
