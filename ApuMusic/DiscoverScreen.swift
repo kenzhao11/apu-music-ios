@@ -4,15 +4,17 @@ import SwiftUI
 /// 配色：背景 #121212，卡片 #181818（按下 #282828），主文字白，次要 #b3b3b3，
 /// 强调色 #1DB954 只用于播放键、选中 chip、正在播的歌、进度条。不跟随系统浅色。
 private enum SpotifyTheme {
-    static let background = Color(hex: 0x121212)
-    static let topGradient = Color(hex: 0x2a2a2a)
-    static let card = Color(hex: 0x181818)
-    static let cardPressed = Color(hex: 0x282828)
-    static let secondaryText = Color(hex: 0xB3B3B3)
-    static let tertiaryText = Color(hex: 0x6A6A6A)
-    static let accent = Color(hex: 0x1DB954)
-    static let chip = Color(hex: 0x2A2A2A)
-    static let line = Color(hex: 0x2A2A2A)
+    // Apple Music redesign: legacy name kept for existing tests/identifiers,
+    // every value now points at the shared Apple design tokens.
+    static let background = AppleTokens.Ambient.fallback
+    static let topGradient = Color.clear
+    static let card = AppleTokens.Glass.background
+    static let cardPressed = Color.white.opacity(0.2)
+    static let secondaryText = AppleTokens.Text.secondary
+    static let tertiaryText = AppleTokens.Text.tertiary
+    static let accent = AppleTokens.accent
+    static let chip = AppleTokens.Glass.chip
+    static let line = Color.white.opacity(0.12)
 }
 
 extension Color {
@@ -26,6 +28,7 @@ extension Color {
 }
 
 struct DiscoverScreen: View {
+    var embedded: Bool = false
     @EnvironmentObject private var player: Player
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -41,7 +44,7 @@ struct DiscoverScreen: View {
 
     var body: some View {
         ZStack {
-            SpotifyTheme.background.ignoresSafeArea()
+            (embedded ? Color.clear : SpotifyTheme.background).ignoresSafeArea()
             if let entry = detailEntry {
                 WeeklyDetailView(entry: entry, player: player, onBack: {
                     detailWeek = nil
@@ -67,6 +70,7 @@ struct DiscoverScreen: View {
             }
         }
         .preferredColorScheme(.dark)
+        .toolbar(.hidden, for: .navigationBar)
         .task { await loadWeekly() }
         .onChange(of: scenePhase) { phase in
             guard phase == .active else { return }
@@ -79,11 +83,7 @@ struct DiscoverScreen: View {
 
     private var mainContent: some View {
         ZStack(alignment: .top) {
-            SpotifyTheme.background.ignoresSafeArea()
-            LinearGradient(colors: [SpotifyTheme.topGradient, SpotifyTheme.background],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 320)
-                .ignoresSafeArea(edges: .top)
+            (embedded ? Color.clear : SpotifyTheme.background).ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     topBar
@@ -104,19 +104,23 @@ struct DiscoverScreen: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.black.opacity(0.6))
-                    .clipShape(Circle())
+            if !embedded {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color.black.opacity(0.6))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("发现返回")
+            } else {
+                Color.clear.frame(width: 36, height: 36)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-            .accessibilityIdentifier("发现返回")
             Text("发现")
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(.white)

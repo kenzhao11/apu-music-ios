@@ -1,4 +1,8 @@
 # iOS 已修复问题
+## build32：Apple Music 全量改版（分支 `feat/apple-ui-ios`，基于 build31 `main a8870d3`，build 32，未合 main）
+- 规范：`docs/apple-ui/阶段0_apple-ui.md`（三端 tokens 唯一来源）；iOS token 落在 `ApuMusic/AppleDesignTokens.swift`（颜色/玻璃/字号/圆角/动效/背景参数），Android 对齐同文件。
+- 实现：新增 `GlobalAmbientBackground`（复用 `CodaAmbientBackground` Metal 流动与 0.8s 换色，跟当前播放封面，暂停/后台/减少动态效果停渲染）；新增 `appleGlass` / `ApplePillButtonStyle` / `AppleCircleGlassButtonStyle`（iOS 26+ 系统 Liquid Glass，iOS 16–25 `.ultraThinMaterial` + rgba(34,34,38,0.74)/描边/高光/阴影模拟）；`MusicShell` 改为首页/发现/资料库三标签 + 独立圆形搜索按钮，底部与迷你播放条改毛玻璃，全局背景跟歌；`HomeScreen` 增加 APU FM 大卡；`DiscoverScreen` 去除 Spotify 绿/黑主题改用 Apple tokens、支持嵌入为「发现」；`FmScreen` 去掉黑胶唱片机与唱针，改为大封面 + 不想听/暂停/下一首/红心 + 频道/本周黑胶/歌词三胶囊（选歌/预载/换源/上报逻辑未动）；build 31→32（project.yml 三处）。
+- 测试：新增 `ApuMusicTests/AppleUITests.swift` 3 条（tokens 数值、强调色 #FF375F 与玻璃 rgba(34,34,38,0.74)、GlobalAmbient/Glass 组件可构建）。本机 Windows 无 Xcode，编译与模拟器截图以 GitHub Actions 为准。
 
 ## build31：CD 无损上限改为仅流量 + 播放解析带 net（分支 `fix/lossless-cellular-only-ios`，基于 build30 `feat/ios-fm-discover-b30` 6df1a48，build 31，未合 main）
 - 规则：服务端只在 `net=cellular` 时把 24bit/192k 等超 CD 音源压到 16bit/44.1–48k CD 无损；Wi-Fi/未带/未知不限。iOS 复用现有 `NWPathMonitor` 的 `expensiveNetwork`（`isExpensive || usesInterfaceType(.cellular)`，含热点），每次 `PlaybackResolver.prepare`/`prepareDirectOpWiki` 传 `networkHint`；`PlaybackRequest` 新增可选 `net`（仅 cellular 时编码，wifi/未知省略），返回的 Worker 音频 URL 附 `net=cellular`；预取记录 `cellular` 标志，网络模式变化时丢弃重取，切网后下一首生效。

@@ -8,6 +8,7 @@ import UIKit
 /// 视觉时序独立编排，音频由 Player 立即切换，不被动画拖慢。
 struct FmScreen: View {
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var favorites: FavoriteLibrary
     @State private var displayedTrack: Track?
     @State private var tonearmDown = false
     @State private var recordOffset: CGFloat = 0
@@ -35,8 +36,8 @@ struct FmScreen: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 40, height: 40)
-                                .background(Color.white.opacity(0.12))
-                                .clipShape(Circle())
+                                .background(Circle().fill(AppleTokens.Glass.chip))
+                                .overlay(Circle().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("发现")
@@ -52,6 +53,15 @@ struct FmScreen: View {
                 PlaybackProgressControls(progress: player.progress, seek: player.seek)
                     .padding(.horizontal, 28)
                 controls
+                HStack(spacing: 10) {
+                    Button("频道") { showingDiscover = true }
+                        .buttonStyle(ApplePillButtonStyle())
+                    Button("本周黑胶") { showingDiscover = true }
+                        .buttonStyle(ApplePillButtonStyle())
+                    Button("歌词") { showingLyrics.toggle() }
+                        .buttonStyle(ApplePillButtonStyle())
+                }
+                .accessibilityIdentifier("FM底部胶囊")
                 if player.weeklyCompleted {
                     Button("再听一遍") { player.replayWeekly() }
                         .font(.system(size: 14, weight: .semibold))
@@ -147,17 +157,17 @@ struct FmScreen: View {
                     .frame(width: recordSize, height: recordSize)
                     .accessibilityIdentifier("FM歌词")
             } else {
-                ZStack(alignment: .topTrailing) {
-                    VinylDisc(spinning: player.isPlaying) {
-                        recordFace
-                    }
+                Artwork(url: displayedTrack?.artworkURL(tier: "large"),
+                        fallbackURL: displayedTrack?.artworkURL(tier: "medium"),
+                        size: recordSize,
+                        track: displayedTrack)
                     .frame(width: recordSize, height: recordSize)
+                    .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge, style: .continuous).stroke(AppleTokens.coverRing, lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.45), radius: 26, y: 14)
                     .offset(x: recordOffset)
                     .opacity(recordOpacity)
-                    tonearm
-                        .offset(x: 26, y: -14)
-                }
-                .frame(width: recordSize, height: recordSize)
+                    .frame(width: recordSize, height: recordSize)
             }
         }
         .frame(height: recordSize)
@@ -225,12 +235,12 @@ struct FmScreen: View {
         VStack(spacing: 5) {
             Text(displayedTrack?.song ?? player.current?.song ?? "")
                 .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppleTokens.Text.primary)
                 .lineLimit(1)
                 .accessibilityIdentifier("FM歌曲名")
             Text(displayedTrack?.singer ?? player.current?.singer ?? "")
                 .font(.system(size: 15))
-                .foregroundStyle(Color.white.opacity(0.75))
+                .foregroundStyle(AppleTokens.Text.secondary)
                 .lineLimit(1)
             AudioBadgeRow()
         }
@@ -238,29 +248,49 @@ struct FmScreen: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 44) {
+        HStack(spacing: 26) {
+            Button { Task { await player.next() } } label: {
+                Image(systemName: "hand.thumbsdown")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .foregroundStyle(AppleTokens.Text.secondary)
+            .accessibilityLabel("不想听")
+            .accessibilityIdentifier("FM不想听")
+
             Button {
                 if player.weeklyCompleted { player.replayWeekly() } else { player.toggle() }
             } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 26, weight: .bold))
-                    .frame(width: 66, height: 66)
-                    .background(.white)
-                    .foregroundStyle(.black)
-                    .clipShape(Circle())
+                    .font(.system(size: 34, weight: .bold))
+                    .frame(width: 56, height: 56)
             }
+            .foregroundStyle(.white)
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
             .accessibilityIdentifier("FM播放控制")
 
             Button { Task { await player.next() } } label: {
                 Image(systemName: "forward.end.fill")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: 28, weight: .bold))
                     .frame(width: 54, height: 54)
             }
             .foregroundStyle(.white)
             .accessibilityLabel("下一首")
             .accessibilityIdentifier("FM下一首")
+
+            Button {
+                if let track = player.current { favorites.toggle(track) }
+            } label: {
+                Image(systemName: (player.current.map { favorites.contains($0) } ?? false) ? "heart.fill" : "heart")
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .foregroundStyle((player.current.map { favorites.contains($0) } ?? false) ? AppleTokens.accent : Color.white.opacity(0.82))
+            .accessibilityLabel("红心")
+            .accessibilityIdentifier("FM红心")
         }
+        .padding(.vertical, 2)
+        .appleGlass(cornerRadius: AppleTokens.Radius.pill)
     }
 
     // MARK: - 切歌时序（580ms 独立编排，不阻塞音频）

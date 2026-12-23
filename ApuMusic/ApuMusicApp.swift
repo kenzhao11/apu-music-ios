@@ -33,22 +33,27 @@ struct MusicShell: View {
     @Environment(\.scenePhase) private var scenePhase
     // build21: 首页移出标签栏（代码保留、不再出现也不再请求 recommendations/home，
     // 顺带省 D1 额度）；默认停在 FM 标签。标签顺序：FM、搜索、我的收藏。
-    @State private var selectedTab = 1
+    @State private var selectedTab = 0
     @State private var playerPresented = false
+    @State private var searchPresented = false
+    @State private var fmPresented = false
     private let tabs: [(String, String, Int)] = [
-        ("radio", "FM", 1), ("magnifyingglass", "搜索", 2), ("square.stack", "我的收藏", 3)
+        ("house", "首页", 0), ("safari", "发现", 1), ("square.stack", "资料库", 2)
     ]
+    private var ambientURL: URL? {
+        player.current?.artworkURL(tier: "medium") ?? player.current?.artworkURL(tier: "small")
+    }
     var body: some View {
         VStack(spacing: 0) {
             Group {
                 switch selectedTab {
-                case 1: FmScreen()
-                case 2: SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { selectedTab = 1 })
+                case 0: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { searchPresented = true }, openFm: { fmPresented = true })
+                case 1: DiscoverScreen(embedded: true)
                 default: LibraryScreen(openPlayer: { playerPresented = true })
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let current = player.current, !(selectedTab == 1 && player.fmActive) {
+            if let current = player.current {
                 Button { playerPresented = true } label: {
                     HStack(spacing: 11) {
                         Artwork(url: current.artworkURL(tier: "medium"), fallbackURL: current.artworkURL(tier: "small"), size: 42, track: current)
@@ -67,10 +72,12 @@ struct MusicShell: View {
                         .accessibilityIdentifier("迷你播放控制")
                     }
                     .padding(.horizontal, 14)
-                    .padding(.top, 6)
+                    .padding(.vertical, 6)
                     .frame(height: 58)
-                    .foregroundStyle(.white)
-                    .background(Color.black)
+                    .foregroundStyle(AppleTokens.Text.primary)
+                    .appleGlass(cornerRadius: 29)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
                     .overlay(alignment: .bottomLeading) {
                         GeometryReader { proxy in
                             Rectangle().fill(ApuTheme.accent)
@@ -84,19 +91,32 @@ struct MusicShell: View {
                 // UI 测试按 Button 查“打开迷你播放器”找不到（已有测试的既定期待）。
                 .accessibilityIdentifier("打开迷你播放器")
             }
-            HStack(spacing: 0) {
-                ForEach(tabs, id: \.2) { icon, title, index in
-                    tab(icon, title, index)
-                        .accessibilityIdentifier(title == "我的收藏" ? "我的收藏" : "导航-\(title)")
+            HStack(spacing: 10) {
+                HStack(spacing: 0) {
+                    ForEach(tabs, id: \.2) { icon, title, index in
+                        tab(icon, title, index)
+                            .accessibilityIdentifier("导航-\(title)")
+                    }
                 }
+                .padding(.vertical, 6)
+                .appleGlass(cornerRadius: 28)
+                Button {
+                    searchPresented = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(AppleCircleGlassButtonStyle(size: 52))
+                .accessibilityLabel("搜索")
+                .accessibilityIdentifier("搜索按钮")
             }
-            .padding(.top, 7)
-            .frame(height: 58)
-            .background(Color.black.ignoresSafeArea(edges: .bottom))
-            .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.5) }
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .background {
+            GlobalAmbientBackground(artworkURL: ambientURL, fallbackURL: nil, isPlaying: player.isPlaying)
+        }
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -117,6 +137,14 @@ struct MusicShell: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .clearPresentationBackground()
+        }
+        .fullScreenCover(isPresented: $searchPresented) {
+            SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { searchPresented = false }, closeOnCancel: true)
+                .environmentObject(player)
+                .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(isPresented: $fmPresented) {
+            FmScreen().environmentObject(player).environmentObject(favorites).preferredColorScheme(.dark)
         }
         .alert("收藏提示", isPresented: Binding(
             get: { favorites.errorMessage != nil },
@@ -173,10 +201,10 @@ struct MusicShell: View {
     private func tab(_ icon: String, _ title: String, _ index: Int) -> some View {
         Button { selectedTab = index } label: {
             VStack(spacing: 4) {
-                Image(systemName: selectedTab == index ? "\(icon).fill" : icon).font(.system(size: 18, weight: .regular))
+                Image(systemName: selectedTab == index ? "\(icon).fill" : icon).font(.system(size: 19, weight: .regular))
                 Text(title).font(.system(size: 10, weight: .medium)).lineLimit(1)
             }
-            .foregroundStyle(selectedTab == index ? ApuTheme.accent : Color.gray)
+            .foregroundStyle(selectedTab == index ? AppleTokens.accent : AppleTokens.Text.secondary)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -204,6 +232,7 @@ struct DownloadAlerts: View {
 struct HomeScreen: View {
     var openPlayer: () -> Void
     var openSearch: () -> Void = {}
+    var openFm: () -> Void = {}
     @State private var tracks: [Track] = []
     @State private var playlists: [PlaylistSummary] = []
     @State private var error = ""
@@ -223,7 +252,26 @@ struct HomeScreen: View {
                         Text(Date.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()).capitalized)
                             .font(.subheadline).foregroundStyle(.secondary)
                     }.padding(.top, 8)
-                    sectionTitle("为你精选", trailing: "")
+                    Button { openFm() } label: {
+                        HStack(spacing: 18) {
+                            Image("ApuMascot").resizable().scaledToFill().frame(width: 104, height: 104).clipShape(RoundedRectangle(cornerRadius: 12))
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text("APU FM · 深夜电台").font(.system(size: 12, weight: .medium)).foregroundStyle(AppleTokens.Text.secondary)
+                                Text("今夜的温柔，留给王菲").font(.system(size: 22, weight: .bold)).foregroundStyle(AppleTokens.Text.primary).lineLimit(2)
+                                Text("根据你的红心歌曲持续播放").font(.system(size: 13)).foregroundStyle(AppleTokens.Text.secondary)
+                                Text("开始收听").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 16).padding(.vertical, 8)
+                                    .background(Capsule().fill(AppleTokens.Glass.chip))
+                                    .overlay(Capsule().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(18)
+                        .appleGlass(cornerRadius: AppleTokens.Radius.card)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("首页FM卡")
+                    sectionTitle("为你推荐", trailing: "")
                     if isLoading && tracks.isEmpty {
                         ForEach(0..<6, id: \.self) { _ in TrackSkeletonRow() }
                     } else {
@@ -286,7 +334,7 @@ struct HomeScreen: View {
                 await load()
             }
         }
-            .background(Color.black.ignoresSafeArea())
+            .background(Color.clear)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 7) {
@@ -305,12 +353,12 @@ struct HomeScreen: View {
                 }
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color.clear)
         .accessibilityIdentifier("首页")
     }
     private func sectionTitle(_ title: String, trailing: String) -> some View {
         HStack {
-            Text(title).font(.system(size: 23, weight: .bold)).accessibilityIdentifier(title)
+            Text(title).font(.system(size: AppleTokens.Typography.groupTitle, weight: .bold)).foregroundStyle(AppleTokens.Text.primary).accessibilityIdentifier(title)
             Spacer()
             if !trailing.isEmpty { Button(trailing) {}.font(.system(size: 13)).foregroundStyle(.secondary) }
         }
