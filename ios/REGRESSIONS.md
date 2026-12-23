@@ -12,6 +12,11 @@
 - 网页端（`feat/apple-ui-web`）：改为按 PWA 契约生成紧凑图标（<28KB、文件名含 sha256 前 10 位）并同步 manifest / index / theme.js / sw.js 版本 `67205bd33e`；修复 `pwa-icons` 与 `theme` 测试。详情页背景改用该页封面流动色。frontend 501/501 通过、mhub-cloud 419/419 通过；截图 1440/390 各 7 页 + 2 秒流动对比 + 切歌前后对比放 `shared/apple-ui/shots/`。
 - iOS 验证：代码提交 `bba4b34`；`ios-package-only` run 51306335312、`ios-unsigned`（单测+模拟器 UI+截图）run 51306410065 排队中（macos-15 runner 容量不足）。本机 Windows 无 Xcode，编译/模拟器截图待 CI 结果。
 
+### 二轮复审返修（2026-12-23，审核开发打回：页面黑底遮挡全局背景）
+- 根因：`MusicShell` 已挂全局 `GlobalAmbientBackground`，但搜索、音乐人、资料库/歌单/已下载/喜欢/音频设置等页面自身铺 `.background(Color.black)`，横屏 `CodaCoverFlow` 根视图与导入歌单页也铺黑底，把封面流动背景完全遮住。
+- 修复：`ApuMusicApp.swift` 全部页面级 `.background(Color.black)` 改 `.background(Color.clear)`（10 处）；`CodaCoverFlow` 根 `Color.black` 与背景改透明；`PlaylistImport` 页面黑底改透明、导入按钮改 `AppleTokens.accent`；清掉其余旧绿色 `Color(red: 0.72, green: 0.92, blue: 0.56)`（“播放全部”改白底，其余强调态统一 `#FF375F`）。
+- 回归：`AppleUITests.testPagesDoNotOpaqueBlackOutGlobalAmbientOrUseLegacyGreen` 断言页面/封面流/导入页不再有黑底、FM 复用 `GlobalAmbientBackground` 且无旧绿；UI 测试新增 `apple-ui-首页/发现/资料库/专辑页/播放页/全屏歌词/FM/首页-2s/FM-2s/切换前/切换后` 附件并纳入 `validate_screenshots.py` 必填；FM 桩封面轮换 `cover-hello/2/3` 使切歌换色可验证。
+
 ## build31：CD 无损上限改为仅流量 + 播放解析带 net（分支 `fix/lossless-cellular-only-ios`，基于 build30 `feat/ios-fm-discover-b30` 6df1a48，build 31，未合 main）
 - 规则：服务端只在 `net=cellular` 时把 24bit/192k 等超 CD 音源压到 16bit/44.1–48k CD 无损；Wi-Fi/未带/未知不限。iOS 复用现有 `NWPathMonitor` 的 `expensiveNetwork`（`isExpensive || usesInterfaceType(.cellular)`，含热点），每次 `PlaybackResolver.prepare`/`prepareDirectOpWiki` 传 `networkHint`；`PlaybackRequest` 新增可选 `net`（仅 cellular 时编码，wifi/未知省略），返回的 Worker 音频 URL 附 `net=cellular`；预取记录 `cellular` 标志，网络模式变化时丢弃重取，切网后下一首生效。
 - 验证：按任务要求 iOS 只打 IPA、不跑云端测试；`ios-package-only` run **50647022349 success**（head `cb32591`），桌面 `ApuMusic-0.1.0-build31-unsigned.ipa`（3,617,078 字节，SHA-256 `9cdf92f937dc40ceee73f729529e992b921292fdda5faa6a0e828a70dabcd5ed`，CRC 通过，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / **build31**）。build 30→31（`project.yml` 三处）。真机流量/Wi-Fi 切换由 Ken 装包自验。

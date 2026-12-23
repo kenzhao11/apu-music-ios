@@ -37,6 +37,9 @@ final class MusicSmokeTests: XCTestCase {
     /// Apple Music 改版：标签栏 首页/发现/资料库 + 独立搜索圆钮；冷启动默认首页并自动开播 FM。
     func testBuild21TabBarHasThreeTabsDefaultsToFmAndColdStartPlays() {
         XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
+        screenshot("apple-ui-首页")
+        Thread.sleep(forTimeInterval: 2.2)
+        screenshot("apple-ui-首页-2s")
         XCTAssertTrue(app.buttons["导航-首页"].exists)
         XCTAssertTrue(app.buttons["导航-发现"].exists)
         XCTAssertTrue(app.buttons["导航-资料库"].exists)
@@ -75,6 +78,7 @@ final class MusicSmokeTests: XCTestCase {
         let advancing = expectation(for: NSPredicate(format: "exists == true AND label != %@", "0:00"), evaluatedWith: elapsed)
         wait(for: [playing, advancing], timeout: 15)
         screenshot("全屏播放")
+        screenshot("apple-ui-播放页")
 
         // 起点落在 sheet 顶栏（拖动指示器下方）上，落在状态栏区域（0.02）手势不进 sheet。
         let swipeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
@@ -143,6 +147,9 @@ final class MusicSmokeTests: XCTestCase {
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
         wait(for: [playing], timeout: 10)
         screenshot("FM播放中")
+        screenshot("apple-ui-FM")
+        Thread.sleep(forTimeInterval: 2.2)
+        screenshot("apple-ui-FM-2s")
 
         playPause.tap()
         let paused = expectation(for: NSPredicate(format: "label == %@", "播放"), evaluatedWith: playPause)
@@ -160,14 +167,19 @@ final class MusicSmokeTests: XCTestCase {
         let songTitle = app.staticTexts["FM歌曲名"]
         XCTAssertTrue(songTitle.waitForExistence(timeout: 5))
         var seenTitles = [songTitle.label]
-        for _ in 0..<20 {
+        for index in 0..<20 {
             let previous = seenTitles.last ?? ""
+            if index == 0 { screenshot("apple-ui-切换前") }
             next.tap()
             let sounding = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
             wait(for: [sounding], timeout: 8)
             let changed = expectation(for: NSPredicate(format: "label != %@", previous), evaluatedWith: songTitle)
             wait(for: [changed], timeout: 5)
             seenTitles.append(songTitle.label)
+            if index == 0 {
+                Thread.sleep(forTimeInterval: 2.0)
+                screenshot("apple-ui-切换后")
+            }
         }
         XCTAssertEqual(seenTitles.count, 21)
         XCTAssertEqual(Set(seenTitles).count, seenTitles.count, "连切出现重复歌曲: \(seenTitles)")
@@ -219,6 +231,7 @@ final class MusicSmokeTests: XCTestCase {
                       "播放键溢出卡片: \(play.frame) card=\(card.frame)")
         XCTAssertTrue(app.staticTexts["往期唱片会放在这里"].waitForExistence(timeout: 5))
         screenshot("build30发现页")
+        screenshot("apple-ui-发现")
 
         card.tap()
         let detailTitle = app.staticTexts["周唱片详情标题"]
@@ -253,9 +266,11 @@ final class MusicSmokeTests: XCTestCase {
         app.buttons["导航-资料库"].tap()
         XCTAssertTrue(app.staticTexts["Spotify 喜欢的歌曲"].waitForExistence(timeout: 12))
         screenshot("我的收藏")
+        screenshot("apple-ui-资料库")
         app.staticTexts["Spotify 喜欢的歌曲"].tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "播放全部")).firstMatch.waitForExistence(timeout: 8))
         screenshot("歌单详情")
+        screenshot("apple-ui-专辑页")
     }
 
     func testBuild24PlayerBackgroundUsesCoverArtMetal() {
@@ -312,6 +327,7 @@ final class MusicSmokeTests: XCTestCase {
             }
             let progress = waitForLyricProgress(activeLine, timeout: 6)
             attach(app.screenshot(), name: "build24全屏歌词")
+            attach(app.screenshot(), name: "apple-ui-全屏歌词")
             XCTAssertNotNil(progress, "当前歌词行缺少擦亮进度")
             if let progress {
                 XCTAssertGreaterThan(progress, 0.15, "截图应停在逐字擦亮中段")

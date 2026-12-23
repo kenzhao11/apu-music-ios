@@ -473,7 +473,7 @@ struct SearchScreen: View {
                     .padding(.horizontal, 16)
                 }
             }
-            .background(Color.black)
+            .background(Color.clear)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             // 不能在此挂 accessibilityIdentifier("搜索页面")：容器 id 会覆盖子元素
             // （搜索输入框会被改成“搜索页面”，UI 测试与 VoiceOver 都找不到输入框）。
@@ -657,7 +657,7 @@ struct ArtistScreen: View {
         }
         .coordinateSpace(name: "artistScroll")
         .onPreferenceChange(ArtistHeaderOffsetKey.self) { headerY = $0 }
-        .background(Color.black)
+        .background(Color.clear)
         .navigationTitle(headerY < -180 ? artistName : "")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("音乐人页面")
@@ -759,7 +759,7 @@ struct LibraryScreen: View {
                 }
                 .statusBarHidden(geometry.size.width > geometry.size.height)
             }
-            .background(Color.black)
+            .background(Color.clear)
             .navigationTitle("我的收藏")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -835,7 +835,7 @@ struct LibraryScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.black)
+        .background(Color.clear)
     }
 
     private var landscapeCoverFlow: some View {
@@ -951,7 +951,7 @@ struct PlaylistScreen: View {
             }
             .statusBarHidden(geometry.size.width > geometry.size.height)
         }
-        .background(Color.black)
+        .background(Color.clear)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("歌单详情")
         .task {
@@ -971,7 +971,7 @@ struct PlaylistScreen: View {
                             Text("\(detail.items.count) 首歌曲").font(.subheadline).foregroundStyle(.secondary)
                             Button { if let first = detail.items.first(where: \.canPlay) { player.setQueue(detail.items, start: first); openPlayer() } } label: {
                                 Label("播放全部", systemImage: "play.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
-                                    .padding(.horizontal, 16).padding(.vertical, 10).background(Color(red: 0.72, green: 0.92, blue: 0.56)).clipShape(Capsule())
+                                    .padding(.horizontal, 16).padding(.vertical, 10).background(Color.white).clipShape(Capsule())
                             }
                         }
                         Spacer(minLength: 0)
@@ -1039,7 +1039,7 @@ struct LocalPlaylistScreen: View {
             }
             .statusBarHidden(geometry.size.width > geometry.size.height)
         }
-        .background(Color.black)
+        .background(Color.clear)
         .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { EditButton() }
@@ -1073,7 +1073,7 @@ struct LocalPlaylistScreen: View {
                 var all = LibraryStore.playlists; all[playlistIndex].tracks = tracks; LibraryStore.playlists = all
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.black)
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
     }
 
     private var landscapeCoverFlow: some View {
@@ -1139,7 +1139,7 @@ struct FavoriteScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color.black)
+        .background(Color.clear)
         .navigationTitle("喜欢的歌曲")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
@@ -1187,10 +1187,10 @@ struct AudioBadgeRow: View {
         HStack(spacing: 8) {
             Text(player.currentQualityLabel)
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Color(red: 0.72, green: 0.92, blue: 0.56))
+                .foregroundStyle(AppleTokens.accent)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .overlay(Capsule().stroke(Color(red: 0.72, green: 0.92, blue: 0.56).opacity(0.7), lineWidth: 1))
+                .overlay(Capsule().stroke(AppleTokens.accent.opacity(0.7), lineWidth: 1))
                 .accessibilityIdentifier("音质徽标")
             Button { player.cycleEffectPreset() } label: {
                 HStack(spacing: 4) {
@@ -1244,7 +1244,7 @@ struct AudioSettingsScreen: View {
                             Text(preset.rawValue).foregroundStyle(.white)
                             Spacer()
                             if player.effectPreset == preset {
-                                Image(systemName: "checkmark").foregroundStyle(Color(red: 0.72, green: 0.92, blue: 0.56))
+                                Image(systemName: "checkmark").foregroundStyle(AppleTokens.accent)
                             }
                         }
                     }
@@ -1261,7 +1261,7 @@ struct AudioSettingsScreen: View {
                             player.setEffectPreset(.studio)
                         }
                     }))
-                    .tint(Color(red: 0.72, green: 0.92, blue: 0.56))
+                    .tint(AppleTokens.accent)
                     .accessibilityIdentifier("调试音效开关")
                 if debugEffectEnabled {
                     Text("极端 EQ：1kHz 以下深切，听感像电话音。打开后上方列表会出现「电话音（调试）」，切过去若没变化说明音效链未生效。")
@@ -1296,7 +1296,7 @@ struct AudioSettingsScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.black)
+        .background(Color.clear)
         .foregroundStyle(.white)
         .navigationTitle("音频设置")
         .navigationBarTitleDisplayMode(.inline)
@@ -1494,7 +1494,7 @@ struct NowPlayingScreen: View {
     private var playbackButtons: some View {
         HStack {
             Button { player.shuffled.toggle() } label: {
-                Image(systemName: "shuffle").foregroundStyle(player.shuffled ? Color(red: 0.72, green: 0.92, blue: 0.56) : .white)
+                Image(systemName: "shuffle").foregroundStyle(player.shuffled ? AppleTokens.accent : .white)
             }
             Spacer()
             Button { Task { await player.previous() } } label: { Image(systemName: "backward.end.fill").font(.system(size: 26)) }
@@ -1510,7 +1510,7 @@ struct NowPlayingScreen: View {
             Spacer()
             Button { player.repeatMode = (player.repeatMode + 1) % 3 } label: {
                 Image(systemName: player.repeatMode == 2 ? "repeat.1" : "repeat")
-                    .foregroundStyle(player.repeatMode > 0 ? Color(red: 0.72, green: 0.92, blue: 0.56) : .white)
+                    .foregroundStyle(player.repeatMode > 0 ? AppleTokens.accent : .white)
             }
         }
     }
@@ -1746,7 +1746,7 @@ struct DownloadedScreen: View {
                 items = DownloadStore.tracks
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.black)
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
         .navigationTitle("已下载").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
         .onAppear { items = DownloadStore.tracks }

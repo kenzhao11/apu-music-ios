@@ -37,4 +37,25 @@ final class AppleUITests: XCTestCase {
             .buttonStyle(AppleCircleGlassButtonStyle(size: 52))
         XCTAssertTrue(true)
     }
+
+    /// 阶段0回归：除 CodaAmbientBackground 自身底色外，页面不得再铺不透明黑底遮住全局封面流动背景；
+    /// 也不得残留旧 Spotify 绿色，FM 必须复用全局背景。
+    func testPagesDoNotOpaqueBlackOutGlobalAmbientOrUseLegacyGreen() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic")
+        func source(_ name: String) throws -> String {
+            try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)
+        }
+        let app = try source("ApuMusicApp.swift")
+        XCTAssertFalse(app.contains(".background(Color.black)"), "页面级黑底会遮住 GlobalAmbientBackground")
+        XCTAssertFalse(app.contains("Color(red: 0.72, green: 0.92, blue: 0.56)"), "仍残留旧绿色强调色")
+        let coverFlow = try source("CodaCoverFlow.swift")
+        XCTAssertFalse(coverFlow.contains("Color.black"), "横屏封面流不应铺黑底")
+        let importSheet = try source("PlaylistImport.swift")
+        XCTAssertFalse(importSheet.contains(".background(Color.black)"), "导入歌单页不应铺黑底")
+        let fm = try source("FmScreen.swift")
+        XCTAssertTrue(fm.contains("GlobalAmbientBackground"), "FM 必须复用全局封面流动背景")
+        XCTAssertFalse(fm.contains("1DB954") || fm.contains("#1DB954"), "FM 不得残留 Spotify 绿色")
+    }
 }

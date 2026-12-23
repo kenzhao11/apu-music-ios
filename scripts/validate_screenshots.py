@@ -16,6 +16,9 @@ required_screens = [
     "build24横屏资料库封面流", "build24设置版本号",
     "build25歌词卡居中", "build25全屏歌词背景-1", "build25全屏歌词背景-2", "build25横屏资料库封面流",
     "build30发现页", "build30周唱片详情",
+    "apple-ui-首页", "apple-ui-首页-2s", "apple-ui-发现", "apple-ui-资料库",
+    "apple-ui-专辑页", "apple-ui-播放页", "apple-ui-全屏歌词", "apple-ui-FM",
+    "apple-ui-FM-2s", "apple-ui-切换前", "apple-ui-切换后",
 ]
 manifest_path = directory / "manifest.json"
 if not manifest_path.is_file():

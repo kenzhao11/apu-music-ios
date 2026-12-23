@@ -523,7 +523,7 @@ struct PlaylistImportSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(Color(red: 0.72, green: 0.92, blue: 0.56))
+                    .background(AppleTokens.accent)
                     .clipShape(Capsule())
                 }
                 .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -549,7 +549,7 @@ struct PlaylistImportSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(20)
-            .background(Color.black)
+            .background(Color.clear)
             .navigationTitle("导入歌单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
