@@ -53,7 +53,8 @@ struct MusicShell: View {
                 Button { playerPresented = true } label: {
                     HStack(spacing: 11) {
                         Artwork(url: current.artworkURL(tier: "medium"), fallbackURL: current.artworkURL(tier: "small"), size: 42, track: current)
-                            .matchedGeometryEffect(id: "applePlayerCover", in: playerCoverNamespace)
+                            .matchedGeometryEffect(id: "applePlayerCover", in: playerCoverNamespace, isSource: !playerPresented)
+                            .opacity(playerPresented ? 0 : 1)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(current.song).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                             Text(player.playbackFailed ? player.playbackMessage : current.singer)
@@ -129,14 +130,20 @@ struct MusicShell: View {
                     .padding(.bottom, 66).allowsHitTesting(false)
             }
         }
-        .sheet(isPresented: $playerPresented) {
-            NowPlayingScreen(coverNamespace: playerCoverNamespace).environmentObject(player).accessibilityIdentifier("正在播放")
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-                .clearPresentationBackground()
+        .overlay {
+            ZStack {
+                if playerPresented {
+                    NowPlayingScreen(coverNamespace: playerCoverNamespace, closePlayer: { playerPresented = false })
+                        .environmentObject(player)
+                        .accessibilityIdentifier("播放器全屏叠层")
+                        .transition(.identity)
+                        .zIndex(1)
+                }
+            }
         }
+        .animation(AppleTokens.Motion.spring, value: playerPresented)
         .fullScreenCover(isPresented: $searchPresented) {
-            SearchScreen(openPlayer: { playerPresented = true }, focusOnOpen: true, onCancel: { searchPresented = false }, closeOnCancel: true)
+            SearchScreen(openPlayer: { searchPresented = false; playerPresented = true }, focusOnOpen: true, onCancel: { searchPresented = false }, closeOnCancel: true)
                 .environmentObject(player)
                 .preferredColorScheme(.dark)
         }
@@ -1302,11 +1309,11 @@ struct AudioSettingsScreen: View {
 
 struct NowPlayingScreen: View {
     var coverNamespace: Namespace.ID
+    var closePlayer: () -> Void
     private let logger = Logger(subsystem: "ApuMusic", category: "lyrics")
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadManager
     @EnvironmentObject private var favorites: FavoriteLibrary
-    @Environment(\.dismiss) private var dismiss
     @State private var showingFullLyrics = false
     @StateObject private var backgroundTimeline = CodaBackgroundTimeline()
     @State private var palette = CoverPalette.fallback(.darkGray)
@@ -1496,7 +1503,9 @@ struct NowPlayingScreen: View {
     }
 
     private var qualityDetailLabel: String {
-        player.currentQualityLabel == "无损" ? "无损 · 24-bit" : player.currentQualityLabel
+        // 只有源文件确为 24-bit 时才会显示「无损 · 24-bit」；未知分辨率不推测。
+        PlaybackQualityDetail.label(quality: player.currentQualityLabel,
+                                    bitDepth: player.currentBitDepth, sampleRate: player.currentSampleRate)
     }
 
     private var volumeControl: some View {
@@ -1732,7 +1741,7 @@ struct NowPlayingScreen: View {
             .padding(.horizontal, 55)
             .frame(maxWidth: .infinity)
 
-            Button { dismiss() } label: {
+            Button { closePlayer() } label: {
                 Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold))
                     .frame(width: 48, height: 44)
             }
@@ -1745,7 +1754,7 @@ struct NowPlayingScreen: View {
         .simultaneousGesture(DragGesture(minimumDistance: 44).onEnded { gesture in
             guard gesture.translation.height > 110,
                   gesture.translation.height > abs(gesture.translation.width) * 1.15 else { return }
-            dismiss()
+            closePlayer()
         })
     }
     private var isFavorite: Bool { player.current.map(favorites.contains) ?? false }

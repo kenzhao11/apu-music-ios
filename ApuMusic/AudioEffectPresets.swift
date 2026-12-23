@@ -281,6 +281,18 @@ extension PlaybackQuality {
 }
 
 /// 当前实际音质小标：优先按已交付格式/码率显示，没有才按请求档位显示。
+enum PlaybackQualityDetail {
+    static func label(quality: String, bitDepth: Int?, sampleRate: Double?) -> String {
+        guard quality == "无损" else { return quality }
+        // Partial/unknown source metadata must not advertise an assumed resolution.
+        guard let bitDepth, bitDepth > 0, let sampleRate,
+              sampleRate.isFinite, sampleRate > 0 else { return quality }
+        let khz = sampleRate / 1000
+        let rate = khz.rounded() == khz ? String(Int(khz)) : String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), khz)
+        return "\(quality) · \(bitDepth)-bit · \(rate) kHz"
+    }
+}
+
 enum PlaybackQualityBadge {
     static func label(format: String?, bitrate: Int?, tier: PlaybackQuality) -> String {
         let fmt = (format ?? "").lowercased()

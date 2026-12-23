@@ -317,6 +317,8 @@ final class Player: ObservableObject {
     private var networkHint: String? { expensiveNetwork ? "cellular" : nil }
     private let pathMonitor = NWPathMonitor()
     @Published private(set) var currentQualityLabel: String = "无损"
+    @Published private(set) var currentBitDepth: Int?
+    @Published private(set) var currentSampleRate: Double?
     private var routeChangeObserver: NSObjectProtocol?
     /// 异步加载到的 item 时长（绝不在主线程同步读 item.duration——远程
     /// 资产的同步时长加载会堵住主线程，真机上就是「就绪后十几秒卡顿」）。
@@ -588,9 +590,6 @@ final class Player: ObservableObject {
 
     // MARK: - build30: 频道选择与本周黑胶
 
-    /// 选择场景/语种频道：组合 < 5 首拒绝并保持原选择，提示「这个组合歌太少」；
-    /// 选中后用这组歌重新洗牌来放；若正在播周唱片则退出周唱片模式。
-    @discardableResult
     /// Backend liked_at (ms epoch) for the given track when it belongs to the FM pool.
     func fmLikedAtMS(for track: Track?) -> Double? {
         guard let track else { return nil }
@@ -599,6 +598,8 @@ final class Player: ObservableObject {
         })?.likedAt
     }
 
+    /// 选择场景/语种频道：组合 < 5 首拒绝并保持原选择；选中后重新洗牌。
+    @discardableResult
     func selectFmChannel(scene: FmScene, lang: FmLang) -> Bool {
         let current = FmChannel(scene: fmScene, lang: fmLang)
         let candidate = FmChannel(scene: scene, lang: lang)
@@ -1050,6 +1051,21 @@ final class Player: ObservableObject {
         let engine = AVPlayer(playerItem: item)
         engine.automaticallyWaitsToMinimizeStalling = FmPlaybackPolicy.automaticallyWaitsToMinimizeStalling
         self.engine = engine
+        currentBitDepth = nil
+        currentSampleRate = nil
+        // Read the encoded source format, never the device/output mixer format.
+        Task { [weak self, weak item] in
+            guard let item,
+                  let tracks = try? await item.asset.loadTracks(withMediaType: .audio),
+                  let track = tracks.first,
+                  let descriptions = try? await track.load(.formatDescriptions) else { return }
+            guard let self, self.engine?.currentItem === item else { return }
+            if let description = descriptions.first,
+               let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee {
+                self.currentBitDepth = format.mBitsPerChannel > 0 ? Int(format.mBitsPerChannel) : nil
+                self.currentSampleRate = format.mSampleRate > 0 ? format.mSampleRate : nil
+            }
+        }
         // 看门狗从 AVPlayerItem 创建/安装后才开始计时（解析时间不算）。
         if fmActive, wantsPlayback, let current {
             armFmSoundWatchdog(selection: selection, track: current)
@@ -1216,6 +1232,8 @@ final class Player: ObservableObject {
     }
 
     private func clearEngine() {
+        currentBitDepth = nil
+        currentSampleRate = nil
         startupTimeout?.cancel()
         startupTimeout = nil
         itemStatusObservation = nil

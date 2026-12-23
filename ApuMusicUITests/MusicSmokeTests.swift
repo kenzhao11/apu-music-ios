@@ -95,6 +95,38 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertEqual(playPause.label, "暂停")
     }
 
+    func testPlayerCoverOverlayTransitionRecordingAndPullDown() throws {
+        openHelloFromSearch()
+        let close = app.buttons["收起播放器"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
+        let mini = app.buttons["打开迷你播放器"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 5))
+        func recorder(_ action: String) throws {
+            let done = expectation(description: "recorder-\(action)")
+            let url = URL(string: "http://127.0.0.1:18765/test-only/transition/\(action)")!
+            URLSession.shared.dataTask(with: url) { _, response, error in
+                XCTAssertNil(error)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+                done.fulfill()
+            }.resume()
+            wait(for: [done], timeout: 20)
+        }
+        try recorder("start")
+        Thread.sleep(forTimeInterval: 0.4)
+        mini.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["播放器全屏叠层"].exists)
+        screenshot("apple-ui-封面飞入")
+        Thread.sleep(forTimeInterval: 2)
+        try recorder("stop")
+        let start = close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)))
+        let dismissed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: close)
+        wait(for: [dismissed], timeout: 5)
+        XCTAssertTrue(mini.exists)
+    }
+
     func testBuild11SearchEntryFocusBestArtistAndCancel() {
         // build21: 首页已不在标签栏，搜索从搜索标签进入；取消回到默认 FM 标签。
         XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
