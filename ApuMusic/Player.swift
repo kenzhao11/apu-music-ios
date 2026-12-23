@@ -441,11 +441,7 @@ final class Player: ObservableObject {
             activateAudioSession { [weak self] in
                 guard let self else { return }
                 Self.logger.info("audio interruption resumed playback")
-                if let engine = self.engine {
-                    engine.play()
-                } else {
-                    self.play()
-                }
+                self.play()
             }
         @unknown default:
             break
