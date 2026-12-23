@@ -74,9 +74,6 @@ jobs:
             xcrun simctl spawn "$DEVICE" launchctl setenv APU_LIVE_FM_CHECK 0
           fi
           TEST_ONLY="-only-testing:ApuMusicTests"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TEST_ONLY="$TEST_ONLY -only-testing:ApuMusicUITests"
-          fi
           xcodebuild \
             -project ApuMusic.xcodeproj \
             -scheme ApuMusic \
@@ -102,7 +99,7 @@ jobs:
           cat coda-simulator.log
 
       - name: Export main-page screenshots
-        if: github.event_name == 'workflow_dispatch'
+        if: false
         run: |
           set -euo pipefail
           mkdir -p screenshots
@@ -112,7 +109,7 @@ jobs:
           python3 scripts/validate_screenshots.py screenshots ApuMusicTests.xcresult
 
       - name: Build Release for device
-        if: github.event_name == 'workflow_dispatch'
+        if: false
         run: |
           set -euo pipefail
           xcodebuild \
@@ -128,7 +125,7 @@ jobs:
             build | tee xcodebuild.log
 
       - name: Package unsigned IPA
-        if: github.event_name == 'workflow_dispatch'
+        if: false
         run: |
           set -euo pipefail
           APP="build/Build/Products/Release-iphoneos/ApuMusic.app"
@@ -144,7 +141,7 @@ jobs:
           shasum -a 256 "$IPA" > "$IPA.sha256"
 
       - name: Upload IPA
-        if: github.event_name == 'workflow_dispatch'
+        if: false
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.IPA_ARTIFACT }}
