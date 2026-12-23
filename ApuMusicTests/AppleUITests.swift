@@ -142,6 +142,35 @@ final class AppleUITests: XCTestCase {
         XCTAssertTrue(fmSource.contains("FmPoolTrack.reunionText"), "FM 封面下应显示旧歌重逢时间行")
     }
 
+    func testLosslessDetailUsesActualSourceResolutionOrOmitsUnknownNumbers() {
+        XCTAssertEqual(PlaybackQualityDetail.label(quality: "无损", bitDepth: 16, sampleRate: 44100), "无损 · 16-bit · 44.1 kHz")
+        XCTAssertEqual(PlaybackQualityDetail.label(quality: "无损", bitDepth: 24, sampleRate: 96000), "无损 · 24-bit · 96 kHz")
+        XCTAssertEqual(PlaybackQualityDetail.label(quality: "无损", bitDepth: nil, sampleRate: nil), "无损")
+        XCTAssertEqual(PlaybackQualityDetail.label(quality: "无损", bitDepth: 0, sampleRate: 0), "无损")
+        XCTAssertFalse(PlaybackQualityDetail.label(quality: "无损", bitDepth: 16, sampleRate: 48000).contains("24-bit"))
+        XCTAssertEqual(PlaybackQualityDetail.label(quality: "320k", bitDepth: nil, sampleRate: nil), "320k")
+    }
+
+    func testPlayerCoverTransitionLivesInShellInsteadOfSheet() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic/ApuMusicApp.swift"), encoding: .utf8)
+        XCTAssertFalse(source.contains(".sheet(isPresented: $playerPresented)"))
+        XCTAssertTrue(source.contains("isSource: !playerPresented"))
+        XCTAssertTrue(source.contains("closePlayer:"))
+        XCTAssertTrue(source.contains("播放器全屏叠层"))
+    }
+
+    func testDiscardableResultBelongsToChannelSelectionNotLikedTimestamp() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic/Player.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("@discardableResult\n    func selectFmChannel"))
+        let liked = try XCTUnwrap(source.range(of: "func fmLikedAtMS"))
+        let channel = try XCTUnwrap(source.range(of: "func selectFmChannel"))
+        XCTAssertLessThan(liked.lowerBound, channel.lowerBound)
+    }
+
     func testNowPlayingHasCoverScaleVolumeQualityAndMatchedTransition() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
