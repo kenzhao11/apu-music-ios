@@ -422,11 +422,25 @@ struct FmPoolTrack: Decodable, Encodable, Equatable {
     var mood: String?
     var tempo: String?
     var lang: String?
+    /// Backend `liked_at` (ms epoch) from `/fm/pool`; 0/absent = no reunion line.
+    var likedAt: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case title, artist, album, duration, cover, platform, tier, mood, tempo, lang
         case spotifyID = "spotify_id"
         case sourceID = "source_id"
+        case likedAt = "liked_at"
+    }
+
+    /// "2025 年 3 月你喜欢过它" in Beijing time, same as web fm.js beijingYearMonth.
+    static func reunionText(likedAtMS: Double?) -> String? {
+        guard let ms = likedAtMS, ms > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        guard let year = parts.year, let month = parts.month else { return nil }
+        return "\(year) 年 \(month) 月你喜欢过它"
     }
 
     /// 与网站 fm.js `ephemeral()` 完全一致：tmp--<platform>--<encodeURIComponent(source_id)>。

@@ -57,7 +57,6 @@ enum AppleTokens {
     }
 
     static let accent = Color(hex: 0xFF375F)
-    static let accentSoft = Color(hex: 0xFF375F).opacity(0.16)
     static let coverRing = Color.white.opacity(0.08)
 
     // MARK: Motion

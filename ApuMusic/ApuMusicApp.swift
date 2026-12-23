@@ -22,11 +22,6 @@ struct ApuMusicApp: App {
     }
 }
 
-private enum ApuTheme {
-    static let background = AppleTokens.Ambient.fallback
-    static let accent = AppleTokens.accent
-}
-
 struct MusicShell: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
@@ -37,6 +32,7 @@ struct MusicShell: View {
     @State private var playerPresented = false
     @State private var searchPresented = false
     @State private var fmPresented = false
+    @Namespace private var playerCoverNamespace
     private let tabs: [(String, String, Int)] = [
         ("house", "首页", 0), ("safari", "发现", 1), ("square.stack", "资料库", 2)
     ]
@@ -57,10 +53,11 @@ struct MusicShell: View {
                 Button { playerPresented = true } label: {
                     HStack(spacing: 11) {
                         Artwork(url: current.artworkURL(tier: "medium"), fallbackURL: current.artworkURL(tier: "small"), size: 42, track: current)
+                            .matchedGeometryEffect(id: "applePlayerCover", in: playerCoverNamespace)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(current.song).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                             Text(player.playbackFailed ? player.playbackMessage : current.singer)
-                                .font(.system(size: 11)).foregroundStyle(player.playbackFailed ? Color.orange : Color.gray).lineLimit(1)
+                                .font(.system(size: 11)).foregroundStyle(AppleTokens.Text.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 4)
                         Button { player.toggle() } label: {
@@ -80,7 +77,7 @@ struct MusicShell: View {
                     .padding(.vertical, 4)
                     .overlay(alignment: .bottomLeading) {
                         GeometryReader { proxy in
-                            Rectangle().fill(ApuTheme.accent)
+                            Rectangle().fill(Color.white.opacity(0.86))
                                 .frame(width: proxy.size.width * progressFraction, height: 2)
                         }
                         .frame(height: 2)
@@ -128,12 +125,12 @@ struct MusicShell: View {
             if !player.availabilityNotice.isEmpty {
                 Text(player.availabilityNotice).font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 12)
-                    .background(Color(white: 0.12)).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .background(AppleTokens.Glass.fallback).clipShape(RoundedRectangle(cornerRadius: 8))
                     .padding(.bottom, 66).allowsHitTesting(false)
             }
         }
         .sheet(isPresented: $playerPresented) {
-            NowPlayingScreen().environmentObject(player).accessibilityIdentifier("正在播放")
+            NowPlayingScreen(coverNamespace: playerCoverNamespace).environmentObject(player).accessibilityIdentifier("正在播放")
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .clearPresentationBackground()
@@ -426,7 +423,7 @@ struct SearchScreen: View {
                             }.accessibilityLabel("清空搜索")
                         }
                     }
-                    .padding(11).background(Color(white: 0.14)).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .padding(11).background(AppleTokens.Glass.background).clipShape(RoundedRectangle(cornerRadius: 8))
                     Button("取消") {
                         searchFocused = false
                         query = ""; tracks = []; artists = []
@@ -442,7 +439,7 @@ struct SearchScreen: View {
                             ForEach(0..<8, id: \.self) { _ in TrackSkeletonRow() }
                         } else if tracks.isEmpty && artists.isEmpty {
                             Text(requestKey.isEmpty ? "搜索歌曲、艺人" : (error.isEmpty ? "没有找到歌曲或艺人" : error))
-                                .font(.system(size: 14)).foregroundStyle(Color.gray)
+                                .font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary)
                                 .padding(.horizontal, 16).padding(.top, 16)
                         } else {
                             if let artist = bestArtist {
@@ -457,7 +454,7 @@ struct SearchScreen: View {
                                             Text("艺人").font(.system(size: 13)).foregroundStyle(.secondary)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(18)
-                                        .background(Color(white: 0.10)).clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .background(AppleTokens.Glass.chip).clipShape(RoundedRectangle(cornerRadius: 10))
                                     }.buttonStyle(.plain).accessibilityIdentifier("最佳艺人结果")
                                 }.padding(.vertical, 14)
                             }
@@ -603,7 +600,7 @@ struct ArtistScreen: View {
                             }
                         } label: {
                             Image(systemName: "play.fill").font(.system(size: 25)).foregroundStyle(.black)
-                                .frame(width: 64, height: 64).background(ApuTheme.accent).clipShape(Circle())
+                                .frame(width: 64, height: 64).background(Color.white).clipShape(Circle())
                         }
                         .disabled(topTracks.isEmpty).accessibilityLabel("播放热门歌曲")
                     }
@@ -704,9 +701,9 @@ struct ArtistPortrait: View {
     @State private var image: UIImage?
     var body: some View {
         ZStack {
-            Color(white: 0.16)
+            AppleTokens.Glass.background
             if let image { Image(uiImage: image).resizable().scaledToFill() }
-            else { Image(systemName: "person.fill").font(.system(size: size * 0.4)).foregroundStyle(.gray) }
+            else { Image(systemName: "person.fill").font(.system(size: size * 0.4)).foregroundStyle(AppleTokens.Text.secondary) }
         }
         .frame(width: size, height: size).clipped()
         .clipShape(RoundedRectangle(cornerRadius: circular ? size / 2 : 0))
@@ -1187,10 +1184,10 @@ struct AudioBadgeRow: View {
         HStack(spacing: 8) {
             Text(player.currentQualityLabel)
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(AppleTokens.accent)
+                .foregroundStyle(AppleTokens.Text.primary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .overlay(Capsule().stroke(AppleTokens.accent.opacity(0.7), lineWidth: 1))
+                .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 1))
                 .accessibilityIdentifier("音质徽标")
             Button { player.cycleEffectPreset() } label: {
                 HStack(spacing: 4) {
@@ -1244,7 +1241,7 @@ struct AudioSettingsScreen: View {
                             Text(preset.rawValue).foregroundStyle(.white)
                             Spacer()
                             if player.effectPreset == preset {
-                                Image(systemName: "checkmark").foregroundStyle(AppleTokens.accent)
+                                Image(systemName: "checkmark").foregroundStyle(Color.white)
                             }
                         }
                     }
@@ -1261,7 +1258,7 @@ struct AudioSettingsScreen: View {
                             player.setEffectPreset(.studio)
                         }
                     }))
-                    .tint(AppleTokens.accent)
+                    .tint(Color.white)
                     .accessibilityIdentifier("调试音效开关")
                 if debugEffectEnabled {
                     Text("极端 EQ：1kHz 以下深切，听感像电话音。打开后上方列表会出现「电话音（调试）」，切过去若没变化说明音效链未生效。")
@@ -1304,6 +1301,7 @@ struct AudioSettingsScreen: View {
 }
 
 struct NowPlayingScreen: View {
+    var coverNamespace: Namespace.ID
     private let logger = Logger(subsystem: "ApuMusic", category: "lyrics")
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadManager
@@ -1394,10 +1392,11 @@ struct NowPlayingScreen: View {
                     coverArtwork(size: coverSize)
                         .padding(.top, 4)
                     songInfoRow
-                    PlaybackProgressControls(progress: player.progress, seek: player.seek)
+                    PlaybackProgressControls(progress: player.progress, seek: player.seek, centerLabel: qualityDetailLabel)
                         .playerExclusionZone()
                     downloadProgress
                     playbackButtons
+                    volumeControl
                     LyricsCard(lyrics: player.lyrics, backgroundColor: Color(uiColor: palette.primary)) {
                         logger.debug("Lyrics preview tapped; opening full-screen lyrics")
                         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = true }
@@ -1421,10 +1420,11 @@ struct NowPlayingScreen: View {
                 VStack(spacing: 12) {
                     coverArtwork(size: side)
                     songInfoRow
-                    PlaybackProgressControls(progress: player.progress, seek: player.seek)
+                    PlaybackProgressControls(progress: player.progress, seek: player.seek, centerLabel: qualityDetailLabel)
                         .playerExclusionZone()
                     downloadProgress
                     playbackButtons
+                    volumeControl
                     queueButton
                     playbackStatus
                 }
@@ -1452,7 +1452,12 @@ struct NowPlayingScreen: View {
                 .opacity(coverOpacity)
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge, style: .continuous).stroke(AppleTokens.coverRing, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.42), radius: 26, y: 14)
+        .scaleEffect(player.isPlaying ? 1 : 0.85)
+        .animation(AppleTokens.Motion.spring, value: player.isPlaying)
+        .matchedGeometryEffect(id: "applePlayerCover", in: coverNamespace)
         .contentShape(Rectangle())
         .accessibilityLabel("歌曲封面")
         .accessibilityHint("上滑下一首，下滑上一首")
@@ -1468,7 +1473,11 @@ struct NowPlayingScreen: View {
             Spacer(minLength: 0)
             Button(action: toggleFavorite) {
                 Image(systemName: isFavorite ? "heart.fill" : "heart")
-                    .font(.system(size: 23)).foregroundStyle(isFavorite ? Color.pink : .white)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(isFavorite ? AppleTokens.accent : Color.white)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(AppleTokens.Glass.chip))
+                    .overlay(Circle().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
             }
             Button { if let current = player.current { downloads.download(current) } } label: {
                 if let state = downloads.states[player.current?.id ?? ""] {
@@ -1480,6 +1489,24 @@ struct NowPlayingScreen: View {
                 }
             }
             .accessibilityLabel("下载歌曲")
+            .frame(width: 36, height: 36)
+            .background(Circle().fill(AppleTokens.Glass.chip))
+            .overlay(Circle().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
+        }
+    }
+
+    private var qualityDetailLabel: String {
+        player.currentQualityLabel == "无损" ? "无损 · 24-bit" : player.currentQualityLabel
+    }
+
+    private var volumeControl: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill").font(.system(size: 11)).foregroundStyle(AppleTokens.Text.tertiary)
+            Slider(value: Binding(get: { Double(player.volume) },
+                                  set: { player.volume = Float($0) }), in: 0...1)
+                .tint(.white)
+                .accessibilityIdentifier("音量条")
+            Image(systemName: "speaker.wave.3.fill").font(.system(size: 12)).foregroundStyle(AppleTokens.Text.secondary)
         }
     }
 
@@ -1494,7 +1521,7 @@ struct NowPlayingScreen: View {
     private var playbackButtons: some View {
         HStack {
             Button { player.shuffled.toggle() } label: {
-                Image(systemName: "shuffle").foregroundStyle(player.shuffled ? AppleTokens.accent : .white)
+                Image(systemName: "shuffle").foregroundStyle(player.shuffled ? Color.white : Color.white.opacity(0.55))
             }
             Spacer()
             Button { Task { await player.previous() } } label: { Image(systemName: "backward.end.fill").font(.system(size: 26)) }
@@ -1510,7 +1537,7 @@ struct NowPlayingScreen: View {
             Spacer()
             Button { player.repeatMode = (player.repeatMode + 1) % 3 } label: {
                 Image(systemName: player.repeatMode == 2 ? "repeat.1" : "repeat")
-                    .foregroundStyle(player.repeatMode > 0 ? AppleTokens.accent : .white)
+                    .foregroundStyle(player.repeatMode > 0 ? Color.white : Color.white.opacity(0.55))
             }
         }
     }
@@ -1527,12 +1554,12 @@ struct NowPlayingScreen: View {
         if !player.playbackMessage.isEmpty {
             Text(player.playbackMessage)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(player.playbackFailed ? Color.orange : Color.secondary)
+                .foregroundStyle(AppleTokens.Text.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity)
-                .background(Color(uiColor: .secondarySystemBackground))
+                .background(AppleTokens.Glass.background)
                 .accessibilityIdentifier("播放状态")
         }
     }
@@ -1967,20 +1994,27 @@ struct PlayingLyrics: View {
 struct PlaybackProgressControls: View {
     @ObservedObject var progress: PlaybackProgress
     var seek: (Double) -> Void
-    private let accent = ApuTheme.accent
+    var centerLabel: String? = nil
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 5) {
             Slider(value: Binding(get: { progress.timing.position }, set: seek),
                    in: 0...max(progress.timing.duration, 1))
-                .tint(accent)
+                .tint(.white)
             HStack {
                 Text(time(progress.timing.position)).accessibilityIdentifier("已播放时间")
-                Spacer()
+                Spacer(minLength: 4)
+                if let centerLabel {
+                    Text(centerLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AppleTokens.Text.secondary)
+                        .accessibilityIdentifier("进度条音质")
+                }
+                Spacer(minLength: 4)
                 Text("-\(time(max(0, progress.timing.duration - progress.timing.position)))")
             }
             .font(.system(size: 11, design: .rounded))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppleTokens.Text.secondary)
         }
     }
 
@@ -2010,10 +2044,10 @@ struct TrackRow: View {
                     Text(track.song).font(.system(size: 14, weight: .medium)).lineLimit(1)
                     Text(track.singer).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                     if let album = track.album, !album.isEmpty {
-                        Text(album).font(.system(size: 11)).foregroundStyle(Color.gray).lineLimit(1)
+                        Text(album).font(.system(size: 11)).foregroundStyle(AppleTokens.Text.secondary).lineLimit(1)
                     }
                     if track.playable == false {
-                        Text("暂无音源").font(.system(size: 11)).foregroundStyle(Color.gray).lineLimit(1)
+                        Text("暂无音源").font(.system(size: 11)).foregroundStyle(AppleTokens.Text.secondary).lineLimit(1)
                     }
                 }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -2031,7 +2065,7 @@ struct TrackRow: View {
                     TrackDownloadControl(state: state)
                 } else if downloads.errors[track.id] != nil {
                     Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 15)).foregroundStyle(Color.orange)
+                        .font(.system(size: 15)).foregroundStyle(AppleTokens.Text.secondary)
                 } else {
                     // The in-memory index replaces a filesystem lookup in every
                     // row body, which used to lock and decode the download list.
@@ -2086,7 +2120,7 @@ struct FeaturedTrack: View {
         }
         .padding(7)
         .frame(maxWidth: .infinity, minHeight: 74)
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(AppleTokens.Glass.background)
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .opacity(track.canPlay ? 1 : 0.48)
     }
@@ -2115,10 +2149,10 @@ struct Artwork: View {
                 Image(uiImage: fallbackImage).resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color(white: 0.09)
+                    AppleTokens.Glass.background
                     Image(systemName: "music.note")
                         .font(.system(size: size * 0.32, weight: .light))
-                        .foregroundStyle(Color.gray.opacity(0.82))
+                        .foregroundStyle(AppleTokens.Text.secondary)
                 }
             }
         }
@@ -2166,9 +2200,9 @@ struct PlaylistArtwork: View {
                     Image(systemName: "music.note.list").font(.system(size: size * 0.23, weight: .light))
                     Text("歌单").font(.system(size: 11, weight: .medium))
                 }
-                .foregroundStyle(Color.gray)
+                .foregroundStyle(AppleTokens.Text.secondary)
                 .frame(width: size, height: size)
-                .background(Color(white: 0.09))
+                .background(AppleTokens.Glass.background)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
         }

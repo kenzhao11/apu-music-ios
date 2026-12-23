@@ -60,4 +60,96 @@ final class AppleUITests: XCTestCase {
         XCTAssertTrue(fm.contains("GlobalAmbientBackground"), "FM 必须复用全局封面流动背景")
         XCTAssertFalse(fm.contains("1DB954") || fm.contains("#1DB954"), "FM 不得残留 Spotify 绿色")
     }
+
+    /// Hark 评审：accent 只允许出现在当前 Tab、当前播放行/红心白名单位置。
+    func testAccentOnlyAppearsInWhitelistedLocations() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic")
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        var usages: [String] = []
+        for file in files {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                if line.contains("AppleTokens.accent") || line.contains("ApuTheme.accent")
+                    || line.contains("SpotifyTheme.accent") || line.contains("Color.pink")
+                    || line.contains("FF375F") || line.contains("accentSoft") {
+                    usages.append("\(file.lastPathComponent):\(index + 1):\(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        func allowed(_ entry: String) -> Bool {
+            if entry.hasPrefix("AppleDesignTokens.swift:") {
+                return entry.contains("static let accent = Color(hex: 0xFF375F)")
+            }
+            if entry.hasPrefix("ApuMusicApp.swift:") {
+                return entry.contains("selectedTab == index ? AppleTokens.accent")
+                    || entry.contains("isFavorite ? AppleTokens.accent")
+            }
+            if entry.hasPrefix("FmScreen.swift:") {
+                return entry.contains("favorites.contains($0)") && entry.contains("AppleTokens.accent")
+            }
+            return false
+        }
+        let violations = usages.filter { !allowed($0) }
+        XCTAssertTrue(violations.isEmpty, "accent 出现在非白名单位置: \(violations)")
+        XCTAssertEqual(usages.filter { $0.hasPrefix("AppleDesignTokens.swift:") }.count, 1)
+    }
+
+    func testNoLegacyHardcodedPaletteColors() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic")
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "CodaMetalBackground.swift" }
+        let banned = ["Color.pink", "Color.orange", "Color.gray", "0x2E2A24", "1DB954", "Color(white: 0.09)", "Color(white: 0.16)"]
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for token in banned {
+                XCTAssertFalse(source.contains(token), "\(file.lastPathComponent) 仍含硬编码颜色 \(token)")
+            }
+        }
+    }
+
+    func testRecentCoverPersistsForColdLaunchAndPausedState() {
+        let old = UserDefaults.standard.string(forKey: RecentArtworkStore.key)
+        defer {
+            if let old { UserDefaults.standard.set(old, forKey: RecentArtworkStore.key) }
+            else { UserDefaults.standard.removeObject(forKey: RecentArtworkStore.key) }
+        }
+        UserDefaults.standard.removeObject(forKey: RecentArtworkStore.key)
+        XCTAssertNil(RecentArtworkStore.last)
+        let url = URL(string: "https://example.com/recent-cover.jpg")!
+        RecentArtworkStore.remember(url)
+        XCTAssertEqual(RecentArtworkStore.last?.absoluteString, url.absoluteString)
+        let source = try? String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic/GlobalAmbientBackground.swift"), encoding: .utf8)
+        XCTAssertTrue(source?.contains("RecentArtworkStore.last") == true)
+    }
+
+    func testFMReunionLineFormatsBeijingYearMonth() throws {
+        XCTAssertEqual(FmPoolTrack.reunionText(likedAtMS: 1740844800000), "2025 年 3 月你喜欢过它")
+        XCTAssertNil(FmPoolTrack.reunionText(likedAtMS: 0))
+        XCTAssertNil(FmPoolTrack.reunionText(likedAtMS: nil))
+        let json = #"{"spotify_id":"s1","title":"T","artist":"A","album":"","duration":100,"cover":"","platform":"tencent","source_id":"src","tier":"A","liked_at":1740844800000}"#
+        let track = try JSONDecoder().decode(FmPoolTrack.self, from: Data(json.utf8))
+        XCTAssertEqual(track.likedAt, 1740844800000)
+        let fmSource = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic/FmScreen.swift"), encoding: .utf8)
+        XCTAssertTrue(fmSource.contains("FmPoolTrack.reunionText"), "FM 封面下应显示旧歌重逢时间行")
+    }
+
+    func testNowPlayingHasCoverScaleVolumeQualityAndMatchedTransition() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ApuMusic/ApuMusicApp.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("scaleEffect(player.isPlaying ? 1 : 0.85)"), "暂停封面应缩到 0.85")
+        XCTAssertTrue(source.contains("音量条"), "播放页应有音量条")
+        XCTAssertTrue(source.contains("无损 · 24-bit"), "进度条中间应显示音质标")
+        XCTAssertTrue(source.contains("matchedGeometryEffect(id: \"applePlayerCover\""), "迷你条到播放页应有封面飞入转场")
+        XCTAssertFalse(source.contains("Color.orange"), "迷你条报错不应使用 orange")
+    }
 }

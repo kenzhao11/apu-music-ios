@@ -591,6 +591,14 @@ final class Player: ObservableObject {
     /// 选择场景/语种频道：组合 < 5 首拒绝并保持原选择，提示「这个组合歌太少」；
     /// 选中后用这组歌重新洗牌来放；若正在播周唱片则退出周唱片模式。
     @discardableResult
+    /// Backend liked_at (ms epoch) for the given track when it belongs to the FM pool.
+    func fmLikedAtMS(for track: Track?) -> Double? {
+        guard let track else { return nil }
+        return fmPoolRaw.first(where: {
+            $0.spotifyID == track.id || ($0.platform == track.platform && $0.sourceID == track.sourceId)
+        })?.likedAt
+    }
+
     func selectFmChannel(scene: FmScene, lang: FmLang) -> Bool {
         let current = FmChannel(scene: fmScene, lang: fmLang)
         let candidate = FmChannel(scene: scene, lang: lang)

@@ -75,7 +75,7 @@ def _fm_pool_track(i):
     else:
         mood, tempo, lang = "欢快", "快", "粤"
     return {"spotify_id": f"fm-spotify-{i}", "title": f"FM Song {i:02d}", "artist": "FM Tester",
-            "album": "FM", "duration": 30, "cover": f"{ART_BASE}/cover-{('hello', '2', '3')[i % 3]}.png", "platform": "tencent",
+            "album": "FM", "duration": 30, "cover": f"{ART_BASE}/cover-{('hello', '2', '3')[i % 3]}.png", "platform": "tencent", "liked_at": 1740844800000,
             "source_id": f"fm-src-{i}", "tier": "A", "mood": mood, "tempo": tempo, "lang": lang}
 
 

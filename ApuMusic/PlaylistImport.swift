@@ -509,7 +509,7 @@ struct PlaylistImportSheet: View {
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .padding(14)
-                    .background(Color.white.opacity(0.08))
+                    .background(AppleTokens.Glass.chip)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .accessibilityIdentifier("歌单导入链接输入框")
                 Button {
@@ -523,7 +523,7 @@ struct PlaylistImportSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(AppleTokens.accent)
+                    .background(Color.white)
                     .clipShape(Capsule())
                 }
                 .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -539,7 +539,7 @@ struct PlaylistImportSheet: View {
                 if !message.isEmpty {
                     Text(message)
                         .font(.system(size: 13))
-                        .foregroundStyle(Color(red: 0.95, green: 0.55, blue: 0.5))
+                        .foregroundStyle(AppleTokens.Text.secondary)
                 }
                 if !summary.isEmpty {
                     Text(summary)

@@ -12,6 +12,16 @@
 - 网页端（`feat/apple-ui-web`）：改为按 PWA 契约生成紧凑图标（<28KB、文件名含 sha256 前 10 位）并同步 manifest / index / theme.js / sw.js 版本 `67205bd33e`；修复 `pwa-icons` 与 `theme` 测试。详情页背景改用该页封面流动色。frontend 501/501 通过、mhub-cloud 419/419 通过；截图 1440/390 各 7 页 + 2 秒流动对比 + 切歌前后对比放 `shared/apple-ui/shots/`。
 - iOS 验证：代码提交 `bba4b34`；`ios-package-only` run 51306335312、`ios-unsigned`（单测+模拟器 UI+截图）run 51306410065 排队中（macos-15 runner 容量不足）。本机 Windows 无 Xcode，编译/模拟器截图待 CI 结果。
 
+### Hark 评审返修（2026-12-23，commit 待填）
+- 强调色收敛：#FF375F 只保留在当前 Tab、播放页红心、FM 红心三处；Discover 选中胶囊/选中描边/圆形播放键/胶囊按钮/进度条、播放页随机循环/Slider tint、歌单导入按钮与进度、迷你播放条进度线全部改白色/浅玻璃；删除 `ApuTheme` 与 `accentSoft`。新增 `testAccentOnlyAppearsInWhitelistedLocations` 与 `testNoLegacyHardcodedPaletteColors`。
+- 背景：`GlobalAmbientBackground` 新增 `RecentArtworkStore`（UserDefaults 持久化最新封面 URL），冷启动/未播放时回退最近封面，不再灰底；`testRecentCoverPersistsForColdLaunchAndPausedState` 覆盖。
+- 播放页：暂停封面 `scaleEffect(0.85)`、播放弹回 1.0（spring）；新增音量条（绑定 `player.volume`）；`PlaybackProgressControls` 中间显示音质标「无损 · 24-bit」（非无损显示实际档位）；迷你条封面与播放页封面共用 `matchedGeometryEffect(id: "applePlayerCover")` 命名空间；红心换成玻璃圆钮。
+- FM：`FmPoolTrack` 解码后端 `liked_at`，FM 封面下按北京时间显示「YYYY 年 M 月你喜欢过它」，无数据不显示；`testFMReunionLineFormatsBeijingYearMonth` 覆盖。
+- 硬编码颜色：迷你条副标题/报错改 `AppleTokens.Text.secondary`；全局清理 `Color.gray/orange/pink`、`Color(white:)`、`0x2E2A24`，Discover 场景块改玻璃卡（不再用 Spotify 色块），导入歌单页黑底改透明、按钮改白底。
+- 包校验：桌面 `ApuMusic-0.1.0-build32-unsigned.ipa` 解包 `Info.plist` 确认 `CFBundleVersion=32`、`CFBundleShortVersionString=0.1.0`、bundle `fr.kdns.kenmusic.apu`。
+- CI：Intel 分支 `ci/apple-ui-ios-intel`，打包 run 51308396409 success；本轮 Hark 返修后测试 run 待补。
+
+
 ### 二轮复审返修（2026-12-23，审核开发打回：页面黑底遮挡全局背景）
 - 根因：`MusicShell` 已挂全局 `GlobalAmbientBackground`，但搜索、音乐人、资料库/歌单/已下载/喜欢/音频设置等页面自身铺 `.background(Color.black)`，横屏 `CodaCoverFlow` 根视图与导入歌单页也铺黑底，把封面流动背景完全遮住。
 - 修复：`ApuMusicApp.swift` 全部页面级 `.background(Color.black)` 改 `.background(Color.clear)`（10 处）；`CodaCoverFlow` 根 `Color.black` 与背景改透明；`PlaylistImport` 页面黑底改透明、导入按钮改 `AppleTokens.accent`；清掉其余旧绿色 `Color(red: 0.72, green: 0.92, blue: 0.56)`（“播放全部”改白底，其余强调态统一 `#FF375F`）。

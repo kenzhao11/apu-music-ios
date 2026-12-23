@@ -67,7 +67,7 @@ struct FmScreen: View {
                         if !player.playbackMessage.isEmpty {
                             Text(player.playbackMessage)
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(player.playbackFailed ? Color.orange : Color.secondary)
+                                .foregroundStyle(AppleTokens.Text.secondary)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 20)
                                 .accessibilityIdentifier("播放状态")
@@ -163,6 +163,13 @@ struct FmScreen: View {
                 .font(.system(size: 15))
                 .foregroundStyle(AppleTokens.Text.secondary)
                 .lineLimit(1)
+            if let reunion = FmPoolTrack.reunionText(likedAtMS: player.fmLikedAtMS(for: displayedTrack ?? player.current)) {
+                Text(reunion)
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppleTokens.Text.secondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("FM重逢文案")
+            }
             AudioBadgeRow()
         }
         .padding(.horizontal, 24)
