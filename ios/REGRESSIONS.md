@@ -33,6 +33,13 @@
 - 根因：`MusicShell` 已挂全局 `GlobalAmbientBackground`，但搜索、音乐人、资料库/歌单/已下载/喜欢/音频设置等页面自身铺 `.background(Color.black)`，横屏 `CodaCoverFlow` 根视图与导入歌单页也铺黑底，把封面流动背景完全遮住。
 - 修复：`ApuMusicApp.swift` 全部页面级 `.background(Color.black)` 改 `.background(Color.clear)`（10 处）；`CodaCoverFlow` 根 `Color.black` 与背景改透明；`PlaylistImport` 页面黑底改透明、导入按钮改 `AppleTokens.accent`；清掉其余旧绿色 `Color(red: 0.72, green: 0.92, blue: 0.56)`（“播放全部”改白底，其余强调态统一 `#FF375F`）。
 - 回归：`AppleUITests.testPagesDoNotOpaqueBlackOutGlobalAmbientOrUseLegacyGreen` 断言页面/封面流/导入页不再有黑底、FM 复用 `GlobalAmbientBackground` 且无旧绿；UI 测试新增 `apple-ui-首页/发现/资料库/专辑页/播放页/全屏歌词/FM/首页-2s/FM-2s/切换前/切换后` 附件并纳入 `validate_screenshots.py` 必填；FM 桩封面轮换 `cover-hello/2/3` 使切歌换色可验证。
+## build33：后台打断/路由/媒体服务重置修复（分支 `fix/ios-audio-interruption`，基于 `origin/main a8870d3`，build 33，未合 main）
+- 复现：导航播报/抖音小红书等打断后不恢复；拔耳机后可能外放；media services reset 后未重建。
+- 修复：新增 `AudioInterruptionPolicy`：`began` 记录 `wantsPlayback && isPlaying` 与时间，`isPlaying=false`+刷新锁屏+取消 FM 看门狗，保留 `wantsPlayback`；`ended` 时在播且 `.shouldResume` 恢复，无 `.shouldResume` 但打断 ≤60 秒也恢复（常量 `maxUnconditionalResumeSeconds=60`），>60 秒或打断中用户暂停不恢复；`wasSuspended`（`AVAudioSession.InterruptionReason.appWasSuspended`）直接忽略。重新激活在工作线程 `setActive(true)` 后回主线程播放；`AudioSessionGate` 改为 category 只配一次、active 可多次；`play()` 在会话未激活时先异步激活再播。`AudioRouteChangePolicy`：`oldDeviceUnavailable` 暂停不外放、`newDeviceAvailable` 不自动播、其他重套音效。新增 `mediaServicesWereResetNotification` 处理：重配会话、重建当前歌，按 `pendingRebuildPosition` 恢复进度。
+- 构建号：`project.yml` 三处 31→33（Hark 后续消息指定跳过已占用的 build32；详细指令写 32，待确认）。
+- 测试：`AudioInterruptionTests` 10 条覆盖 60 秒常量、shouldResume/30 秒/90 秒、原本暂停、打断中暂停、appWasSuspended、FM 看门狗抑制、路由策略与 gate 多次激活。
+- 验证：待 CI；真机实测（高德/苹果地图/抖音/小红书/来电/Siri/拔耳机/锁屏 30 分钟/FM）需 Hark Pinky 执行。
+
 
 ## build31：CD 无损上限改为仅流量 + 播放解析带 net（分支 `fix/lossless-cellular-only-ios`，基于 build30 `feat/ios-fm-discover-b30` 6df1a48，build 31，未合 main）
 - 规则：服务端只在 `net=cellular` 时把 24bit/192k 等超 CD 音源压到 16bit/44.1–48k CD 无损；Wi-Fi/未带/未知不限。iOS 复用现有 `NWPathMonitor` 的 `expensiveNetwork`（`isExpensive || usesInterfaceType(.cellular)`，含热点），每次 `PlaybackResolver.prepare`/`prepareDirectOpWiki` 传 `networkHint`；`PlaybackRequest` 新增可选 `net`（仅 cellular 时编码，wifi/未知省略），返回的 Worker 音频 URL 附 `net=cellular`；预取记录 `cellular` 标志，网络模式变化时丢弃重取，切网后下一首生效。
