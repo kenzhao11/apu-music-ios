@@ -16,14 +16,20 @@ struct PlaybackTarget: Equatable {
     var quality: PlaybackQuality
     var streamingMode: String?
     var net: String?
+    var title: String? = nil
+    var artist: String? = nil
+    var album: String? = nil
+    var duration: Double? = nil
 
     /// `ephemeralSelection` (build20): post the tmp-- ephemeral selected_id
     /// (from the track's platform source id) instead of its numeric row id,
     /// so the returned task stays D1-free at status/audio time even if the
     /// D1 row-read quota dies between prefetch and playback.
-    init(track: Track, quality: PlaybackQuality = .siteQuality, ephemeralSelection: Bool = false, net: String? = nil) {
+    /// `forFm` (build38): mirror web fm.js — `query` carries artist as well as
+    /// title and body includes title/artist/album/duration metadata.
+    init(track: Track, quality: PlaybackQuality = .siteQuality, ephemeralSelection: Bool = false, net: String? = nil, forFm: Bool = false) {
         self.platform = track.platform
-        self.query = track.song
+        self.query = forFm ? "\(track.song) \(track.singer)".trimmingCharacters(in: .whitespaces) : track.song
         if ephemeralSelection, let sourceId = track.sourceId, !sourceId.isEmpty, !track.platform.isEmpty {
             self.selectedId = FmPoolTrack.ephemeralSelectedID(platform: track.platform, sourceID: sourceId)
         } else {
@@ -31,6 +37,12 @@ struct PlaybackTarget: Equatable {
         }
         self.quality = quality
         self.net = net
+        if forFm {
+            self.title = track.song
+            self.artist = track.singer
+            self.album = track.album
+            self.duration = track.duration
+        }
         // The app always uses the backend's native `audio_url` and never the
         // website's WebAssembly packet transport, so it asks for the default
         // transport. This is the same native request the website makes when
@@ -39,8 +51,13 @@ struct PlaybackTarget: Equatable {
     }
 
     var request: PlaybackRequest {
-        PlaybackRequest(platform: platform, query: query, selectedId: selectedId,
-                        quality: quality.rawValue, streamingMode: streamingMode, net: net)
+        var body = PlaybackRequest(platform: platform, query: query, selectedId: selectedId,
+                                   quality: quality.rawValue, streamingMode: streamingMode, net: net)
+        body.title = title
+        body.artist = artist
+        body.album = album
+        body.duration = duration
+        return body
     }
 }
 
@@ -64,19 +81,19 @@ enum PlaybackResolver {
     static func prepare(track: Track, quality: PlaybackQuality = .siteQuality, forDownload: Bool = false,
                         createTimeoutInterval: TimeInterval = 30, statusTimeoutInterval: TimeInterval = 20,
                         readyDeadlineSeconds: Int64 = 240, overallDeadlineSeconds: TimeInterval? = nil,
-                        ephemeralSelection: Bool = false, net: String? = nil) async throws -> PreparedPlayback {
+                        ephemeralSelection: Bool = false, net: String? = nil, forFm: Bool = false) async throws -> PreparedPlayback {
         if let overallDeadlineSeconds {
             let deadline = ContinuousClock.now + .seconds(overallDeadlineSeconds)
             return try await withOverallDeadline(deadline) {
                 try await prepare(track: track, quality: quality, forDownload: forDownload,
                                   createTimeoutInterval: min(createTimeoutInterval, overallDeadlineSeconds), statusTimeoutInterval: statusTimeoutInterval,
                                   readyDeadlineSeconds: readyDeadlineSeconds, overallDeadlineSeconds: nil,
-                                  ephemeralSelection: ephemeralSelection, net: net)
+                                  ephemeralSelection: ephemeralSelection, net: net, forFm: forFm)
             }
         }
         let started = Date()
-        let target = PlaybackTarget(track: track, quality: quality, ephemeralSelection: ephemeralSelection, net: net)
-        let created = try await MusicAPI.createPlayback(target.request, timeoutInterval: createTimeoutInterval).task
+        let target = PlaybackTarget(track: track, quality: quality, ephemeralSelection: ephemeralSelection, net: net, forFm: forFm)
+        let created = try await MusicAPI.createPlayback(target.request, timeoutInterval: createTimeoutInterval, isFm: forFm).task
         logger.info("playback prepare stage=create task=\(created.id, privacy: .private) state=\(created.status, privacy: .public) ms=\(Int(Date().timeIntervalSince(started) * 1000), privacy: .public)")
         let waitStarted = Date()
         let ready = try await waitUntilReady(created, forDownload: forDownload, statusTimeoutInterval: statusTimeoutInterval, readyDeadlineSeconds: readyDeadlineSeconds)

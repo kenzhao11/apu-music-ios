@@ -97,10 +97,13 @@ enum MusicAPI {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    static func createPlayback(_ body: PlaybackRequest, timeoutInterval: TimeInterval = 30) async throws -> PlaybackStatusResponse {
+    static func createPlayback(_ body: PlaybackRequest, timeoutInterval: TimeInterval = 30, isFm: Bool = false) async throws -> PlaybackStatusResponse {
         var request = URLRequest(url: try endpoint("playbacks"), timeoutInterval: timeoutInterval)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // build38: 与网页 fm.js 一致带上 x-mhub-client: fm，服务端主源窗口
+        // 用 FM 的 5 秒而不是普通播放的 3 秒，减少慢主源被过早换掉/跳歌。
+        if isFm { request.setValue("fm", forHTTPHeaderField: "x-mhub-client") }
         request.httpBody = try JSONEncoder().encode(body)
         request.httpShouldHandleCookies = true
         return try await playbackResponse(for: request, stage: "create", session: playbackSession)
@@ -1498,8 +1501,14 @@ struct PlaybackRequest: Encodable {
     /// Only sent on mobile data: the Worker caps at CD lossless only when
     /// net=cellular; Wi-Fi/unknown omits the key (= uncapped).
     var net: String? = nil
+    /// FM ephemeral synthetic row metadata (web fm.js sends these too): used
+    /// by the Worker for candidate identity and trial-clip duration checks.
+    var title: String? = nil
+    var artist: String? = nil
+    var album: String? = nil
+    var duration: Double? = nil
     enum CodingKeys: String, CodingKey {
-        case platform, query, quality
+        case platform, query, quality, title, artist, album, duration
         case selectedId = "selected_id"
         case streamingMode = "streaming_mode"
         case includeCover = "include_cover"
@@ -1515,6 +1524,10 @@ struct PlaybackRequest: Encodable {
         try values.encode(streamingMode, forKey: .streamingMode)
         try values.encode(false, forKey: .includeCover)
         try values.encodeIfPresent(net, forKey: .net)
+        try values.encodeIfPresent(title, forKey: .title)
+        try values.encodeIfPresent(artist, forKey: .artist)
+        try values.encodeIfPresent(album, forKey: .album)
+        try values.encodeIfPresent(duration, forKey: .duration)
     }
 }
 struct PlaybackTask: Decodable {

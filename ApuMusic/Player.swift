@@ -73,6 +73,13 @@ enum FmPlaybackPolicy {
     static let prefetchTTL: Duration = .seconds(600)
     static let preferredForwardBufferDuration: TimeInterval = 0
     static let automaticallyWaitsToMinimizeStalling = true
+    /// build38: 后台预取预算——上游冷歌首次准备常需 8–20 秒，8 秒预算会让
+    /// 预取几乎全部超时作废，切歌时才现场冷解析。
+    static let prefetchCreateTimeoutInterval: TimeInterval = 25
+    static let prefetchReadyDeadlineSeconds: Int64 = 30
+    /// 前台 FM 当前曲 Worker 解析预算（覆盖服务端 5 秒主源窗口 + 冷任务轮询）。
+    static let foregroundCreateTimeoutInterval: TimeInterval = 15
+    static let foregroundReadyDeadlineSeconds: Int64 = 20
 
     static func loadedSeconds(from ranges: [NSValue]) -> TimeInterval {
         var total: TimeInterval = 0
@@ -85,6 +92,29 @@ enum FmPlaybackPolicy {
 
     static func shouldResetWatchdog(previousLoadedSeconds: Double, currentLoadedSeconds: Double) -> Bool {
         currentLoadedSeconds > previousLoadedSeconds + 0.01
+    }
+
+    /// 上游任务被更新/淘汰后旧 `rev` 地址会返回 409/404/410：这是地址过期
+    /// （可重新解析恢复），不是坏歌，不应立刻上报 fm/fail。
+    static func isStaleTaskAudioStatus(_ status: Int?) -> Bool {
+        guard let status else { return false }
+        return status == 404 || status == 409 || status == 410
+    }
+
+    static func httpStatusCode(from error: Error?) -> Int? {
+        guard let error else { return nil }
+        var ns = error as NSError
+        for _ in 0..<4 {
+            if let code = (ns.userInfo["HTTPStatusCode"] as? NSNumber)?.intValue ?? (ns.userInfo["HTTPStatusCode"] as? Int) {
+                return code
+            }
+            if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error {
+                ns = underlying as NSError
+            } else {
+                break
+            }
+        }
+        return nil
     }
 
     static func shouldReportFmFailure(_ kind: FailureKind) -> Bool {
@@ -354,6 +384,7 @@ final class Player: ObservableObject {
     private var fmSoundWatchdog: Task<Void, Never>?
     private var fmWatchdogState = FmSoundWatchdogState()
     private var fmDowngradeState = FmDowngradeState()
+    private var staleAudioRetried = false
     private var audioSessionGate = AudioSessionGate()
     private var fmLastReportedFailureID: String?
     /// build21: 预取时提前建好的 AVPlayerItem（在当前歌播放期间加载轨道并挂
@@ -1008,10 +1039,13 @@ final class Player: ObservableObject {
             fmPrefetchInFlight.insert(key)
             Task { [weak self] in
                 guard let self else { return }
+                // build38: 预取在后台跑，8 秒预算会把大量需要 8–20 秒冷解析的上游
+                // 任务全部取消，导致切歌时完全没有预取可用。放宽到 30 秒并带
+                // forFm（x-mhub-client: fm + 完整标题歌手参数）。
                 let prepared = try? await PlaybackResolver.prepare(
-                    track: track, quality: .high, createTimeoutInterval: 8,
-                    statusTimeoutInterval: 8, readyDeadlineSeconds: 8,
-                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: track), net: self.networkHint)
+                    track: track, quality: .high, createTimeoutInterval: FmPlaybackPolicy.prefetchCreateTimeoutInterval,
+                    statusTimeoutInterval: 15, readyDeadlineSeconds: FmPlaybackPolicy.prefetchReadyDeadlineSeconds,
+                    ephemeralSelection: PrefetchRecovery.prefetchUsesEphemeral(track: track), net: self.networkHint, forFm: true)
                 self.fmPrefetchInFlight.remove(key)
                 guard let prepared, self.fmActive else { return }
                 self.fmPrefetched[key] = (prepared, .now)
@@ -1041,6 +1075,7 @@ final class Player: ObservableObject {
         // （解析超过 5 秒或暂态失败时仍须按时跳歌并上报）。
         startedPlaying = false
         networkPlaybackRetries = 0
+        staleAudioRetried = false
         activePlaybackTaskID = ""
         clearEngine()
         current = track
@@ -1068,7 +1103,7 @@ final class Player: ObservableObject {
     /// platform, no re-search, no other version of the song.
     /// `forceEphemeral` (build20): 死掉的数字预取任务不复用，直接以 tmp--
     /// 选源新建一个 D1-free 任务（prefetch 任务死于额度 503 时走这里）。
-    private func resolveAudio(for track: Track, selection selected: UUID, forceEphemeral: Bool = false) {
+    private func resolveAudio(for track: Track, selection selected: UUID, forceEphemeral: Bool = false, ignorePrefetchCache: Bool = false) {
         let key = Self.cacheKey(track: track)
         preparation = Task { [weak self] in
             guard let self else { return }
@@ -1088,15 +1123,20 @@ final class Player: ObservableObject {
                 prefetched = nil
                 self.primedItems.removeValue(forKey: cached.key)
             }
+            if ignorePrefetchCache {
+                self.fmPrefetched.removeValue(forKey: key)
+                self.primedItems.removeValue(forKey: key)
+                if self.prefetched?.key == key { self.prefetched = nil }
+            }
             Self.logger.info("\(CellularQualityPolicy.logLine(requested: self.fmActive ? PlaybackQuality.high : self.qualityTier, expensive: self.expensiveNetwork, pref: self.cellularQualityPreference), privacy: .public)")
             do {
                 let prepared: PreparedPlayback
                 if self.fmActive, forceEphemeral {
                     do {
                         prepared = try await PlaybackResolver.prepare(
-                            track: track, quality: .high, createTimeoutInterval: 8,
-                            statusTimeoutInterval: 8, readyDeadlineSeconds: 8,
-                            ephemeralSelection: true, net: self.networkHint)
+                            track: track, quality: .high, createTimeoutInterval: FmPlaybackPolicy.foregroundCreateTimeoutInterval,
+                            statusTimeoutInterval: 10, readyDeadlineSeconds: FmPlaybackPolicy.foregroundReadyDeadlineSeconds,
+                            ephemeralSelection: true, net: self.networkHint, forFm: true)
                     } catch {
                         Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
                         prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track, net: self.networkHint)
@@ -1108,11 +1148,12 @@ final class Player: ObservableObject {
                     prefetched = nil
                     prepared = cached.playback
                 } else if self.fmActive {
-                    // FM 短超时：Worker 解析失败先直连 music.op.wiki 兜底（与网页一致）。
+                    // FM 主源窗口在服务端需 5 秒，冷解析本身常需 6–15 秒；
+                    // 8 秒超时会让一半慢歌白白走第二遍直连兜底。放宽到 15/20 秒。
                     do {
                         prepared = try await PlaybackResolver.prepare(
-                            track: track, quality: .high, createTimeoutInterval: 8,
-                            statusTimeoutInterval: 8, readyDeadlineSeconds: 8, net: self.networkHint)
+                            track: track, quality: .high, createTimeoutInterval: FmPlaybackPolicy.foregroundCreateTimeoutInterval,
+                            statusTimeoutInterval: 10, readyDeadlineSeconds: FmPlaybackPolicy.foregroundReadyDeadlineSeconds, net: self.networkHint, forFm: true)
                     } catch {
                         Self.logger.error("FM worker resolve failed, direct op.wiki fallback: \(String(reflecting: error as NSError), privacy: .private)")
                         prepared = try await PlaybackResolver.prepareDirectOpWiki(track: track, net: self.networkHint)
@@ -1357,6 +1398,21 @@ final class Player: ObservableObject {
         let errorCode = (failure as NSError).code
         Self.logger.error("AVPlayerItem failed selected_id=\((self.current?.playbackSelectionID ?? ""), privacy: .private) taskID=\(self.activePlaybackTaskID, privacy: .private) domain=\((failure as NSError).domain, privacy: .public) code=\(errorCode)")
         clearEngine()
+        // build38: 旧任务 rev 链接过期（HTTP 409 音频版本已更新 / 404 任务不存在）
+        // 先丢掉本地预取与已建 item 重解析一次，不上报 fm/fail、不直接跳歌。
+        if fmActive, let current, current.canPlay, !staleAudioRetried {
+            let logStatus = item.errorLog()?.events.last.map { Int($0.errorStatusCode) }
+            let status = FmPlaybackPolicy.isStaleTaskAudioStatus(logStatus)
+                ? logStatus
+                : FmPlaybackPolicy.httpStatusCode(from: failure)
+            if FmPlaybackPolicy.isStaleTaskAudioStatus(status) {
+                staleAudioRetried = true
+                Self.logger.info("FM stale audio URL (http \(status ?? -1)) discarded cached prefetch, re-resolving fresh")
+                playbackMessage = "音源已刷新，正在重新加载…"
+                resolveAudio(for: current, selection: selection, forceEphemeral: true, ignorePrefetchCache: true)
+                return
+            }
+        }
         let startupTimedOut = (failure as? PlaybackError)?.localizedDescription.contains("超时") == true
         if (PlaybackFailure.isNetwork(failure) || startupTimedOut), networkPlaybackRetries == 0,
            let current, current.canPlay {

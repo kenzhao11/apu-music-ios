@@ -1,5 +1,11 @@
 # iOS 已修复问题
 
+## build38：阿噗FM 起播/切歌等待久（预取超时作废 + 旧任务 rev 409 被当坏歌 + 请求缺 FM 参数）
+- 根因（2026-12-24 线上实测）：①上游 `music.zr.wiki` 每流仅 ~60–140 KB/s，而 `quality=high` 部分腾讯歌返回 920kbps FLAC（需 ~115KB/s），首字节还要 2–3.5 秒；②`music.op.wiki` 同一首歌重复建任务会使旧任务 `rev=` 链接失效（HTTP 409「音频版本已更新」/ 404「任务不存在」），客户端旧链接报 409/404 会当 audio error 上报 `fm/fail` 并跳歌；③iOS 后台预取与当前曲 FM 解析 `createTimeoutInterval`/`readyDeadlineSeconds` 只有 8 秒，冷任务（5–20 秒）大量超时作废，且未带 `x-mhub-client: fm`（服务端主源窗口只有 3 秒而非 FM 5 秒）、`query` 不带歌手也缺 `title/artist/duration`。
+- 修复：后台 FM 预取超时放宽到 25s/30s、前台 FM 放宽到 15s/20s；FM `POST /playbacks` 带 `x-mhub-client: fm` 与 `query=歌名 歌手`、`title/artist/album/duration`（普通非 FM 播放请求保持不变）；`handleItemFailure` 识别 HTTP 409/404/410 过期任务链接（错误日志或 NSError `HTTPStatusCode`），清掉本地预取/已建 item 后用 ephemeral 选源重解析一次（每首一次），不上报 `fm/fail`、不直接跳歌。配套云端 `fix/fm-playback-speed`（`/audio` 复用 POST 解析结果与 10 分钟缓存、换源优先直连快源酷狗/JOOX）。build 37→38（project.yml 三处）。
+- 回归：`FmSpeedBuild38Tests` 4 条（预取/前台预算下限、FM 参数与 query、FM 请求带/不带 `x-mhub-client` 头、409/404/410 过期状态码与嵌套 NSError 识别）。
+- 验证：待 GitHub Actions（build38 全量 run）与真机验证。
+
 ## build37：搜索/已下载歌曲播放页没有海报（真机 iOS 26 反馈）
 - 根因：迷你播放条与播放页封面用了跨层级 `matchedGeometryEffect(id: "applePlayerCover")`；在真机 iOS 26 上该匹配失效——迷你条封面被错位渲染到屏幕右侧边缘（build34/35 真机截图已看到）、播放页封面消失（FM 页封面没走 matched，所以正常）。
 - 修复：去掉迷你条与播放页封面的 `matchedGeometryEffect`，各自独立渲染 `Artwork`（播放页仍保留播放/暂停 1↔0.85 缩放与 `歌曲封面` 标识，叠层改为透明度过渡）；mini 条封面回到播放条左侧，搜索/已下载/歌单歌曲点开播放页都能看到海报。同步更新 `AppleUITests` 源级断言（不再要求 matchedGeometryEffect，改断言独立封面）与 `MusicSmokeTests` 播放页封面尺寸断言；build 36→37（project.yml 三处）。
