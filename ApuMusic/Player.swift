@@ -228,14 +228,31 @@ struct FmDowngradeState: Equatable {
     mutating func clear() { downgradedTrackID = nil }
 }
 
-/// AVAudioSession 只允许配置一次（启动时后台执行）。主线程同步
-/// setCategory/setActive 曾把主线程堵死触发 Hang Risk，播放路径不再碰它。
+/// AVAudioSession: category is configured once; activation may happen again
+/// after interruptions / media-services resets. All session calls stay off the
+/// main thread (sync setActive on main caused a Hang Risk before).
 struct AudioSessionGate: Equatable {
     private(set) var started = false
+    private(set) var activations = 0
+
     mutating func beginConfigure() -> Bool {
         guard !started else { return false }
         started = true
         return true
+    }
+
+    /// Active may be re-entered every time the session was lost.
+    mutating func beginActivate() -> Bool {
+        activations += 1
+        return true
+    }
+
+    mutating func endActivate() {
+        activations = max(0, activations - 1)
+    }
+
+    mutating func resetCategoryForMediaServicesReset() {
+        started = false
     }
 }
 
@@ -317,7 +334,14 @@ final class Player: ObservableObject {
     private var networkHint: String? { expensiveNetwork ? "cellular" : nil }
     private let pathMonitor = NWPathMonitor()
     @Published private(set) var currentQualityLabel: String = "无损"
+    @Published private(set) var currentBitDepth: Int?
+    @Published private(set) var currentSampleRate: Double?
     private var routeChangeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var mediaServicesResetObserver: NSObjectProtocol?
+    private var interruptionPolicy = AudioInterruptionPolicy()
+    private var audioSessionActive = false
+    private var pendingRebuildPosition: Double?
     /// 异步加载到的 item 时长（绝不在主线程同步读 item.duration——远程
     /// 资产的同步时长加载会堵住主线程，真机上就是「就绪后十几秒卡顿」）。
     private var loadedItemDuration: Double = 0
@@ -345,8 +369,18 @@ final class Player: ObservableObject {
         self.fmEventQueue = fmEventQueue
         configureAudioSessionOnce()
         routeChangeObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.applyAudioEffectToCurrentItem() }
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            Task { @MainActor in self?.handleRouteChange(reason) }
+        }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            Task { @MainActor in self?.handleAudioInterruption(note) }
+        }
+        mediaServicesResetObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.handleMediaServicesReset() }
         }
         if monitorNetwork { startPathMonitor() }
         MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in Task { await self?.play() }; return .success }
@@ -361,17 +395,124 @@ final class Player: ObservableObject {
         }
     }
 
-    /// AVAudioSession 在启动时后台只配一次（主线程同步 setActive 会堵死主线程）。
+    private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason?) {
+        switch AudioRouteChangePolicy.action(for: reason) {
+        case .pause:
+            Self.logger.info("route change oldDeviceUnavailable -> pause (no speaker fallback)")
+            pause()
+        case .retuneEffect:
+            applyAudioEffectToCurrentItem()
+        case .none:
+            break
+        }
+    }
+
+    /// Navigation prompts / short videos / calls take the audio session away.
+    /// Policy decides resume; every session call happens off the main thread.
+    @MainActor private func handleAudioInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        let reasonRaw = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+        if AudioInterruptionPolicy.isAppSuspendedInterruption(reasonRaw: reasonRaw) {
+            Self.logger.info("audio interruption ignored reason=appWasSuspended")
+            return
+        }
+        let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+        let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+        switch type {
+        case .began:
+            let wasPlaying = wantsPlayback && isPlaying
+            interruptionPolicy.began(wasPlaying: wasPlaying, at: Date())
+            audioSessionActive = false
+            // Keep wantsPlayback intent; only reflect the paused UI state.
+            engine?.pause()
+            if isPlaying { isPlaying = false }
+            cancelFmSoundWatchdog()
+            updateLockScreen()
+            Self.logger.info("audio interruption began wasPlaying=\(wasPlaying, privacy: .public)")
+        case .ended:
+            let shouldResume = interruptionPolicy.ended(at: Date(), options: options)
+            Self.logger.info("audio interruption ended resume=\(shouldResume, privacy: .public) shouldResumeOption=\(options.contains(.shouldResume), privacy: .public)")
+            guard shouldResume else {
+                wantsPlayback = false
+                if isPlaying { isPlaying = false }
+                updateLockScreen()
+                return
+            }
+            wantsPlayback = true
+            activateAudioSession { [weak self] in
+                guard let self else { return }
+                guard AudioInterruptionPolicy.shouldContinuePlaybackAfterActivation(wantsPlayback: self.wantsPlayback) else {
+                    Self.logger.info("audio interruption resume skipped: playback intent cleared during activation")
+                    return
+                }
+                Self.logger.info("audio interruption resumed playback")
+                self.play()
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    @MainActor private func handleMediaServicesReset() {
+        let plan = AudioInterruptionPolicy.mediaServicesResetPlan(
+            wantsPlayback: wantsPlayback, position: currentPlaybackSeconds())
+        Self.logger.info("media services reset; rebuilding current track at \(plan.position, privacy: .public) resume=\(plan.shouldResume, privacy: .public)")
+        audioSessionGate.resetCategoryForMediaServicesReset()
+        audioSessionActive = false
+        clearEngine()
+        configureAudioSessionOnce()
+        guard current != nil, !queue.isEmpty else { return }
+        pendingRebuildPosition = plan.position
+        prepareCurrent(resumePlayback: plan.shouldResume)
+    }
+
+    /// Run AVAudioSession activation off-main; completion runs on main after.
+    private func activateAudioSession(completion: @escaping @MainActor () -> Void) {
+        _ = audioSessionGate.beginActivate()
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var ok = true
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                ok = false
+                Self.logger.error("audio session activate failed: \(String(reflecting: error as NSError), privacy: .private)")
+            }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.audioSessionGate.endActivate()
+                self.audioSessionActive = ok
+                if ok { completion() }
+            }
+        }
+    }
+
+    private func activateAudioSessionAndPlay() {
+        activateAudioSession { [weak self] in
+            guard let self, self.wantsPlayback, self.engine != nil else { return }
+            self.startEngine()
+        }
+    }
+
+    /// Category is configured once; activation may repeat after interruptions.
     private func configureAudioSessionOnce() {
         guard audioSessionGate.beginConfigure() else { return }
-        Task.detached(priority: .background) {
+        _ = audioSessionGate.beginActivate()
+        Task.detached(priority: .background) { [weak self] in
+            var ok = true
             do {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .default)
                 try session.setActive(true)
                 Self.logger.info("audio session configured off-main (once)")
             } catch {
+                ok = false
                 Self.logger.error("audio session configure failed: \(String(reflecting: error as NSError), privacy: .private)")
+            }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.audioSessionGate.endActivate()
+                self.audioSessionActive = ok
             }
         }
     }
@@ -588,8 +729,15 @@ final class Player: ObservableObject {
 
     // MARK: - build30: 频道选择与本周黑胶
 
-    /// 选择场景/语种频道：组合 < 5 首拒绝并保持原选择，提示「这个组合歌太少」；
-    /// 选中后用这组歌重新洗牌来放；若正在播周唱片则退出周唱片模式。
+    /// Backend liked_at (ms epoch) for the given track when it belongs to the FM pool.
+    func fmLikedAtMS(for track: Track?) -> Double? {
+        guard let track else { return nil }
+        return fmPoolRaw.first(where: {
+            $0.spotifyID == track.id || ($0.platform == track.platform && $0.sourceID == track.sourceId)
+        })?.likedAt
+    }
+
+    /// 选择场景/语种频道：组合 < 5 首拒绝并保持原选择；选中后重新洗牌。
     @discardableResult
     func selectFmChannel(scene: FmScene, lang: FmLang) -> Bool {
         let current = FmChannel(scene: fmScene, lang: fmLang)
@@ -753,13 +901,18 @@ final class Player: ObservableObject {
         } else {
             channelPool = fmPool
         }
-        let roundTracks = FmQueue.shuffledPool(
+        var roundTracks = FmQueue.shuffledPool(
             channelPool,
             excluding: fmDisabledIDs.union(unavailableTrackIDs),
             avoidingFirstID: avoidingFirstID,
             recentIDs: recentIDs)
         fmRound += 1
         Self.logger.info("fm shuffle round=\(self.fmRound, privacy: .public) pool=\(roundTracks.count, privacy: .public) recent=\(recentIDs.count, privacy: .public) moved_to_tail=\(FmQueue.movedRecentToTail, privacy: .public) scene=\(channel.scene.rawValue, privacy: .public) lang=\(channel.lang.rawValue, privacy: .public)")
+        if roundTracks.count > 1, let avoidingFirstID,
+           roundTracks.first?.id == avoidingFirstID,
+           let swapIndex = roundTracks.dropFirst().firstIndex(where: { $0.id != avoidingFirstID }) {
+            roundTracks.swapAt(0, swapIndex)
+        }
         guard let first = roundTracks.first else {
             playbackMessage = "FM 池子是空的"
             playbackFailed = true
@@ -867,7 +1020,7 @@ final class Player: ObservableObject {
         }
     }
 
-    private func prepareCurrent() {
+    private func prepareCurrent(resumePlayback: Bool = true) {
         guard queue.indices.contains(currentIndex) else { return }
         let track = queue[currentIndex]
         guard track.canPlay, !isUnavailable(track) else {
@@ -895,7 +1048,7 @@ final class Player: ObservableObject {
         if fmActive { FmRecentStore.record(track.id) }
         playbackMessage = "正在准备音频…"
         playbackFailed = false
-        wantsPlayback = true
+        wantsPlayback = resumePlayback
         lyrics.resetForTrack()
         progress.update(position: 0, duration: 0)
         lockScreenArtwork = nil
@@ -1042,6 +1195,21 @@ final class Player: ObservableObject {
         let engine = AVPlayer(playerItem: item)
         engine.automaticallyWaitsToMinimizeStalling = FmPlaybackPolicy.automaticallyWaitsToMinimizeStalling
         self.engine = engine
+        currentBitDepth = nil
+        currentSampleRate = nil
+        // Read the encoded source format, never the device/output mixer format.
+        Task { [weak self, weak item] in
+            guard let item,
+                  let tracks = try? await item.asset.loadTracks(withMediaType: .audio),
+                  let track = tracks.first,
+                  let descriptions = try? await track.load(.formatDescriptions) else { return }
+            guard let self, self.engine?.currentItem === item else { return }
+            if let description = descriptions.first,
+               let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee {
+                self.currentBitDepth = format.mBitsPerChannel > 0 ? Int(format.mBitsPerChannel) : nil
+                self.currentSampleRate = format.mSampleRate > 0 ? format.mSampleRate : nil
+            }
+        }
         // 看门狗从 AVPlayerItem 创建/安装后才开始计时（解析时间不算）。
         if fmActive, wantsPlayback, let current {
             armFmSoundWatchdog(selection: selection, track: current)
@@ -1115,6 +1283,12 @@ final class Player: ObservableObject {
             }
         ]
         observeTime(on: engine)
+        if let position = pendingRebuildPosition {
+            pendingRebuildPosition = nil
+            engine.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+            progress.update(position: position, duration: progress.timing.duration)
+            lyrics.follow(position: position)
+        }
         if wantsPlayback {
             play()
         } else {
@@ -1208,6 +1382,8 @@ final class Player: ObservableObject {
     }
 
     private func clearEngine() {
+        currentBitDepth = nil
+        currentSampleRate = nil
         startupTimeout?.cancel()
         startupTimeout = nil
         itemStatusObservation = nil
@@ -1338,10 +1514,15 @@ final class Player: ObservableObject {
             armFmSoundWatchdog(selection: selection, track: current)
         }
         guard engine != nil else { return }
-        startEngine()
+        if audioSessionActive {
+            startEngine()
+        } else {
+            activateAudioSessionAndPlay()
+        }
     }
     func pause() {
         wantsPlayback = false
+        interruptionPolicy.userPaused()
         cancelFmSoundWatchdog()  // 用户主动暂停不算“没出声失败”，不跳歌
         engine?.pause()
         if isPlaying { isPlaying = false }

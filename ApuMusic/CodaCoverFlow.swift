@@ -202,7 +202,7 @@ struct CodaCoverFlowView: View {
             let centerY = proxy.size.height * CodaCoverFlowSpec.centerYFraction
 
             ZStack {
-                Color.black
+                Color.clear
                 if items.isEmpty {
                     Text(emptyText)
                         .font(.system(size: 15))
@@ -295,7 +295,7 @@ struct CodaCoverFlowView: View {
                 CodaLog.logger.notice("coverflow appear items=\(items.count, privacy: .public) size=\(proxy.size.width, privacy: .public)x\(proxy.size.height, privacy: .public)")
             }
         }
-        .background(Color.black)
+        .background(Color.clear)
         .accessibilityIdentifier("CodaCoverFlow")
         .onAppear { syncTracker() }
         .onChange(of: items.count) { _ in syncTracker() }

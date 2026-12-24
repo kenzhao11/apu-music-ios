@@ -2,10 +2,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 import argparse
 import json
+import os
 import re
 import struct
 import sys
 import zlib
+import signal
+import subprocess
+
+TRANSITION_RECORDING = None
 
 
 ART_BASE = "http://127.0.0.1:18765/api/v1/art"
@@ -75,7 +80,7 @@ def _fm_pool_track(i):
     else:
         mood, tempo, lang = "欢快", "快", "粤"
     return {"spotify_id": f"fm-spotify-{i}", "title": f"FM Song {i:02d}", "artist": "FM Tester",
-            "album": "FM", "duration": 30, "cover": f"{ART_BASE}/cover-hello.png", "platform": "tencent",
+            "album": "FM", "duration": 30, "cover": f"{ART_BASE}/cover-{('hello', '2', '3')[i % 3]}.png", "platform": "tencent", "liked_at": 1740844800000,
             "source_id": f"fm-src-{i}", "tier": "A", "mood": mood, "tempo": tempo, "lang": lang}
 
 
@@ -166,6 +171,30 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         route = url.path
+        if route == "/test-only/transition/start":
+            global TRANSITION_RECORDING
+            if TRANSITION_RECORDING is not None:
+                return self.send_json({"error": "recording already active"}, status=409)
+            TRANSITION_RECORDING = subprocess.Popen([
+                "xcrun", "simctl", "io", "booted", "recordVideo", "--codec=h264",
+                "--force", "player-cover-transition.mov"
+            ], stdout=subprocess.DEVNULL, stderr=open("player-cover-transition.log", "w"))
+            return self.send_json({"ok": True})
+        if route == "/test-only/transition/stop":
+            if TRANSITION_RECORDING is None:
+                return self.send_json({"error": "recording not started"}, status=409)
+            process = TRANSITION_RECORDING
+            process.send_signal(signal.SIGINT)
+            try:
+                code = process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                return self.send_json({"error": "recorder did not finish"}, status=500)
+            TRANSITION_RECORDING = None
+            # simctl recordVideo exits with SIGINT's platform-specific status
+            # on some Xcode versions even after writing a valid movie.
+            movie = "player-cover-transition.mov"
+            valid = code == 0 or (code in (2, 130) and os.path.exists(movie) and os.path.getsize(movie) > 0)
+            return self.send_json({"ok": valid}, status=200 if valid else 500)
         if route == "/health" or route == "/api/v1/health":
             return self.send_json({"ok": True})
         if route.startswith("/api/v1/art/"):

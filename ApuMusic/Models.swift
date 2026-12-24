@@ -422,11 +422,25 @@ struct FmPoolTrack: Decodable, Encodable, Equatable {
     var mood: String?
     var tempo: String?
     var lang: String?
+    /// Backend `liked_at` (ms epoch) from `/fm/pool`; 0/absent = no reunion line.
+    var likedAt: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case title, artist, album, duration, cover, platform, tier, mood, tempo, lang
         case spotifyID = "spotify_id"
         case sourceID = "source_id"
+        case likedAt = "liked_at"
+    }
+
+    /// "2025 年 3 月你喜欢过它" in Beijing time, same as web fm.js beijingYearMonth.
+    static func reunionText(likedAtMS: Double?) -> String? {
+        guard let ms = likedAtMS, ms > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        guard let year = parts.year, let month = parts.month else { return nil }
+        return "\(year) 年 \(month) 月你喜欢过它"
     }
 
     /// 与网站 fm.js `ephemeral()` 完全一致：tmp--<platform>--<encodeURIComponent(source_id)>。
@@ -965,7 +979,7 @@ enum FmQueue {
     private(set) static var movedRecentToTail = 0
 }
 
-/// 最近播过的 FM 歌曲 ID（spotify_id，最多 100 首，最近在前，先进先出淘汰）。
+/// 最近播放过的 FM 歌曲 ID（spotify_id，最多 100 首，最近在前，先进先出淘汰）。
 /// 一首歌开始播就记（不等播完），只存 ID 不存播放地址。
 enum FmRecentStore {
     static let storageKey = "fmRecentIDs.v1"
@@ -981,6 +995,27 @@ enum FmRecentStore {
         ids.insert(id, at: 0)
         if ids.count > maxCount { ids.removeLast(ids.count - maxCount) }
         defaults.set(ids, forKey: storageKey)
+    }
+}
+
+/// 首页「最近播放」货架：只存曲目元数据（不含播放地址），最多 12 首，最近在前。
+enum RecentTracksStore {
+    static let storageKey = "recentTracks.v1"
+    static let maxCount = 12
+
+    static func load(defaults: UserDefaults = .standard) -> [Track] {
+        guard let data = defaults.data(forKey: storageKey),
+              let tracks = try? JSONDecoder().decode([Track].self, from: data) else { return [] }
+        return tracks
+    }
+
+    static func record(_ track: Track, defaults: UserDefaults = .standard) {
+        var tracks = load(defaults: defaults).filter { $0.id != track.id }
+        tracks.insert(track, at: 0)
+        if tracks.count > maxCount { tracks.removeLast(tracks.count - maxCount) }
+        if let data = try? JSONEncoder().encode(tracks) {
+            defaults.set(data, forKey: storageKey)
+        }
     }
 }
 

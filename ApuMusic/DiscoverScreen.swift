@@ -1,18 +1,19 @@
 import SwiftUI
 
-/// build30: Spotify 深色风发现页（场景频道 + 语种 + 本周黑胶），全屏打开。
-/// 配色：背景 #121212，卡片 #181818（按下 #282828），主文字白，次要 #b3b3b3，
-/// 强调色 #1DB954 只用于播放键、选中 chip、正在播的歌、进度条。不跟随系统浅色。
+/// Apple Music 风发现（浏览）页：顶部场景/语种 + 本周黑胶卡片，全屏或嵌入打开。
+/// 背景复用全局封面流动背景；强调色仅用于当前 Tab/当前行/红心，其他按钮均为白色/浅玻璃；
+/// SpotifyTheme 仅保留旧标识符/测试兼容，其值全部指向 AppleTokens。
 private enum SpotifyTheme {
-    static let background = Color(hex: 0x121212)
-    static let topGradient = Color(hex: 0x2a2a2a)
-    static let card = Color(hex: 0x181818)
-    static let cardPressed = Color(hex: 0x282828)
-    static let secondaryText = Color(hex: 0xB3B3B3)
-    static let tertiaryText = Color(hex: 0x6A6A6A)
-    static let accent = Color(hex: 0x1DB954)
-    static let chip = Color(hex: 0x2A2A2A)
-    static let line = Color(hex: 0x2A2A2A)
+    // Apple Music redesign: legacy name kept for existing tests/identifiers,
+    // every value now points at the shared Apple design tokens.
+    static let background = AppleTokens.Ambient.fallback
+    static let topGradient = Color.clear
+    static let card = AppleTokens.Glass.background
+    static let cardPressed = Color.white.opacity(0.2)
+    static let secondaryText = AppleTokens.Text.secondary
+    static let tertiaryText = AppleTokens.Text.tertiary
+    static let chip = AppleTokens.Glass.chip
+    static let line = Color.white.opacity(0.12)
 }
 
 extension Color {
@@ -26,6 +27,7 @@ extension Color {
 }
 
 struct DiscoverScreen: View {
+    var embedded: Bool = false
     @EnvironmentObject private var player: Player
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -41,7 +43,16 @@ struct DiscoverScreen: View {
 
     var body: some View {
         ZStack {
-            SpotifyTheme.background.ignoresSafeArea()
+            if embedded {
+                Color.clear
+            } else {
+                GlobalAmbientBackground(
+                    artworkURL: player.current?.artworkURL(tier: "large"),
+                    fallbackURL: player.current?.artworkURL(tier: "medium"),
+                    isPlaying: player.isPlaying,
+                    scrim: true
+                )
+            }
             if let entry = detailEntry {
                 WeeklyDetailView(entry: entry, player: player, onBack: {
                     detailWeek = nil
@@ -67,6 +78,7 @@ struct DiscoverScreen: View {
             }
         }
         .preferredColorScheme(.dark)
+        .toolbar(.hidden, for: .navigationBar)
         .task { await loadWeekly() }
         .onChange(of: scenePhase) { phase in
             guard phase == .active else { return }
@@ -79,19 +91,16 @@ struct DiscoverScreen: View {
 
     private var mainContent: some View {
         ZStack(alignment: .top) {
-            SpotifyTheme.background.ignoresSafeArea()
-            LinearGradient(colors: [SpotifyTheme.topGradient, SpotifyTheme.background],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 320)
-                .ignoresSafeArea(edges: .top)
+            Color.clear
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     topBar
+                    browseHero
                     VStack(alignment: .leading, spacing: 0) {
                         sectionHeading("场景频道")
                         sceneGrid
                         langRow.padding(.top, 16)
-                        sectionHeading("本周黑胶").padding(.top, 28)
+                        sectionHeading("本周黑胶").padding(.top, 12)
                         weeklySection
                     }
                     .padding(.horizontal, 16)
@@ -102,41 +111,70 @@ struct DiscoverScreen: View {
         }
     }
 
+    private var browseHero: some View {
+        let candidates = player.fmPoolRaw.compactMap { item -> (String, URL)? in
+            guard let raw = item.cover, let url = Track.artworkURL(MusicAPI.resolveResourceURLString(raw), tier: "large") else { return nil }
+            return (item.title, url)
+        }
+        return Group {
+            if !candidates.isEmpty {
+                TabView {
+                    ForEach(Array(candidates.prefix(5).enumerated()), id: \.offset) { _, item in
+                        ZStack(alignment: .bottomLeading) {
+                            Artwork(url: item.1, size: 400)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 112)
+                                .clipped()
+                            LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .center, endPoint: .bottom)
+                            Text(item.0).font(.system(size: 18, weight: .bold)).padding(12)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .automatic))
+                .frame(height: 112)
+                .padding(.horizontal, 16)
+                .accessibilityIdentifier("发现浏览轮播")
+            }
+        }
+    }
+
     private var topBar: some View {
         HStack(spacing: 12) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.black.opacity(0.6))
-                    .clipShape(Circle())
+            if !embedded {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(AppleCircularGlassButtonStyle(size: 36))
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("发现返回")
+            } else {
+                Color.clear.frame(width: 36, height: 36)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-            .accessibilityIdentifier("发现返回")
             Text("发现")
-                .font(.system(size: 32, weight: .bold))
+                .font(.system(size: AppleTokens.Typography.pageTitle, weight: .bold))
                 .foregroundStyle(.white)
                 .accessibilityIdentifier("发现标题")
             Spacer()
         }
         .padding(.horizontal, 16)
-        .padding(.top, 9)
-        .padding(.bottom, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
     }
 
     private func sectionHeading(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 22, weight: .bold))
             .foregroundStyle(.white)
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
     }
 
     private var sceneGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(FmScene.allCases, id: \.self) { scene in
                 SceneTile(
                     scene: scene,
@@ -177,7 +215,7 @@ struct DiscoverScreen: View {
                                 .foregroundStyle(selected ? Color.black : Color.white)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
-                                .background(Capsule().fill(selected ? SpotifyTheme.accent : SpotifyTheme.chip))
+                                .background(Capsule().fill(selected ? Color.white : SpotifyTheme.chip))
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("语种-\(lang.title)")
@@ -277,16 +315,17 @@ private struct SceneTile: View {
 
     var body: some View {
         Button(action: action) {
-            ZStack(alignment: .topLeading) {
-                Color(hex: scene.hexColor)
+            ZStack(alignment: .bottomLeading) {
                 GeometryReader { geo in
                     if let coverURL {
-                        Artwork(url: coverURL, size: 84)
-                            .rotationEffect(.degrees(25))
-                            .position(x: geo.size.width - 24, y: geo.size.height - 18)
+                        Artwork(url: coverURL, size: max(geo.size.width, geo.size.height))
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    } else {
+                        AppleTokens.Glass.background
                     }
                 }
-                .allowsHitTesting(false)
+                LinearGradient(colors: [.black.opacity(0.10), .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(scene.title)
                         .font(.system(size: 18, weight: .bold))
@@ -300,7 +339,7 @@ private struct SceneTile: View {
                 .padding(14)
                 if selected {
                     Circle()
-                        .fill(SpotifyTheme.accent)
+                        .fill(Color.white)
                         .frame(width: 10, height: 10)
                         .overlay(Circle().stroke(Color.black.opacity(0.28), lineWidth: 3))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -308,12 +347,12 @@ private struct SceneTile: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .aspectRatio(1, contentMode: .fit)
-            .background(Color(hex: scene.hexColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .frame(height: 86)
+            .background(AppleTokens.Glass.background)
+            .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(selected ? SpotifyTheme.accent : Color.clear, lineWidth: 2))
+                RoundedRectangle(cornerRadius: AppleTokens.Radius.card, style: .continuous)
+                    .stroke(selected ? Color.white.opacity(0.88) : AppleTokens.Glass.border, lineWidth: selected ? 2 : 0.5))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("场景-\(scene.title)")
@@ -391,7 +430,7 @@ private struct WeeklyCard: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.black)
                     .frame(width: 48, height: 48)
-                    .background(Circle().fill(SpotifyTheme.accent))
+                    .background(Circle().fill(Color.white))
             }
             .buttonStyle(.plain)
             .padding(.trailing, 14)
@@ -415,7 +454,7 @@ private struct PastWeeklyCard: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.black)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(SpotifyTheme.accent))
+                        .background(Circle().fill(Color.white))
                         .padding(8)
                 }
                 Text(entry.title ?? "")
@@ -495,7 +534,7 @@ private struct WeeklyDetailView: View {
                 .padding(.bottom, 40)
             }
         }
-        .background(SpotifyTheme.background.ignoresSafeArea())
+        .background(Color.clear)
     }
 
     private func hero(visible: [FmWeeklyVisibleTrack], total: Int, listened: Int,
@@ -535,14 +574,14 @@ private struct WeeklyDetailView: View {
                             .foregroundStyle(.black)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 10)
-                            .background(Capsule().fill(SpotifyTheme.accent))
+                            .background(Capsule().fill(Color.white))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("周唱片播放")
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(SpotifyTheme.line)
-                            Capsule().fill(SpotifyTheme.accent)
+                            Capsule().fill(Color.white.opacity(0.9))
                                 .frame(width: geo.size.width * fraction)
                         }
                     }
@@ -582,8 +621,7 @@ private struct WeeklyDetailView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 10)
-                .fill(LinearGradient(colors: [Color(hex: 0x2E2A24), SpotifyTheme.card],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .fill(AppleTokens.Glass.background))
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
@@ -614,7 +652,7 @@ private struct WeeklyRow: View {
                     if isCurrent {
                         Image(systemName: "waveform")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(SpotifyTheme.accent)
+                            .foregroundStyle(Color.white)
                     } else {
                         Text("\(index + 1)")
                             .font(.system(size: 13))
@@ -627,7 +665,7 @@ private struct WeeklyRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.track.song)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(isCurrent ? SpotifyTheme.accent : Color.white)
+                        .foregroundStyle(Color.white)
                         .lineLimit(1)
                     Text(item.track.singer)
                         .font(.system(size: 13))

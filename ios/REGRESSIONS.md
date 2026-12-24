@@ -1,5 +1,56 @@
 # iOS 已修复问题
 
+## build34：完整合入音频打断恢复修复（2026-12-24）
+- 根因：build34 原合并只带了 `ci/ios-audio-intel`（到 2db264b），缺 build33 分支上的 `e1b64fc`（打断结束后统一走 `play()`，重新布防 FM 看门狗）和 `aa4d19b` 的竞态红测；另外会话激活回调在用户已暂停时仍会 `play()`，媒体服务重置会无条件恢复播放并丢失暂停意图与进度。
+- 修复：合并 `fix/ios-audio-interruption`（`e1b64fc`/`d40cc1d`/`aa4d19b`）；新增 `AudioInterruptionPolicy.shouldContinuePlaybackAfterActivation` 让延迟激活完成时按当前 `wantsPlayback` 决定是否恢复；新增 `AudioInterruptionPolicy.mediaServicesResetPlan` 与 `prepareCurrent(resumePlayback:)`，媒体服务重置重建当前曲时保留暂停意图与播放位置。
+- 回归用例：`AudioInterruptionTests` 13 条，新增 `testPlayingWithoutShouldResumeResumesAtExactlySixtySeconds`、`testDelayedSessionActivationDoesNotPlayAfterUserPause`、`testMediaServicesResetPreservesPausedIntentAndPlaybackPosition`。
+
+## build34：FM 跨轮次切歌与转场录制退出码（2026-12-24）
+- 根因：FM 洗牌池跨轮次重新开始时，随机结果在极端情况下仍可能把刚播完的歌曲放到首位；UI 测试在慢模拟器上先等旧的「暂停」状态（新曲还没切就立即通过）再只用 5 秒等歌名变化，导致超时；录屏桩在不同 Xcode 的 `simctl recordVideo` 收到 SIGINT 后返回 2/130，虽已生成视频却被测试当作 500。
+- 修复：跨轮次显式交换首曲，确保存在其他曲目时不重复首播；UI 测试改为先等歌名变化再确认新歌在播，等待时间提到 20 秒；录屏桩仅在对应退出码且视频非空时视为成功。保留 UI 测试原有切歌去重与 200 状态断言。
+- 验证：待 GitHub Actions；回归用例 `testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics`、`testPlayerCoverOverlayTransitionRecordingAndPullDown` 覆盖。
+
+## Hark 三项复审返修（2026-12-23，开发中，未验收）
+- 根因：播放器通过 sheet 跨展示层共享 matchedGeometryEffect，不能形成封面转场；无损标签硬编码 24-bit；fmLikedAtMS 插入位置截断了 selectFmChannel 的 @discardableResult。
+- 测试先行：2734e7f；独立 Intel 红测分支 fix/apple-ui-hark-three-red @4a63371，run 51335310254 **failure**，失败日志确认 AppleUITests 找不到尚未实现的 PlaybackQualityDetail（预期编译红）。
+- 本地待验证修复：MusicShell 同层播放器叠层与显式关闭；读取当前 AVAsset 源格式的位深/采样率，未知只显示无损；归还频道方法标注。新增模拟器打开/下拉关闭与录屏用例，录像由测试桩启动 simctl recordVideo（无音频）。既有测试/断言保留。
+- 旧产品 396fc6a 的完整 run 51333920525 仍进行中；其截图/IPA仅能说明旧产品，不能替代本轮新 head。最终须提供单测/UI数、并排截图、2秒转场视频、IPA Info.plist build32。尚未合 main，未部署，未真机测试。
+
+## build32：Apple Music 全量改版（分支 `feat/apple-ui-ios`，基于 build31 `main a8870d3`，build 32，未合 main）
+- 规范：`docs/apple-ui/阶段0_apple-ui.md`（三端 tokens 唯一来源）；iOS token 落在 `ApuMusic/AppleDesignTokens.swift`（颜色/玻璃/字号/圆角/动效/背景参数），Android 对齐同文件。
+- 实现：新增 `GlobalAmbientBackground`（复用 `CodaAmbientBackground` Metal 流动与 0.8s 换色，跟当前播放封面，暂停/后台/减少动态效果停渲染）；新增 `appleGlass` / `ApplePillButtonStyle` / `AppleCircleGlassButtonStyle`（iOS 26+ 系统 Liquid Glass，iOS 16–25 `.ultraThinMaterial` + rgba(34,34,38,0.74)/描边/高光/阴影模拟）；`MusicShell` 改为首页/发现/资料库三标签 + 独立圆形搜索按钮，底部与迷你播放条改毛玻璃，全局背景跟歌；`HomeScreen` 增加 APU FM 大卡；`DiscoverScreen` 去除 Spotify 绿/黑主题改用 Apple tokens、支持嵌入为「发现」；`FmScreen` 去掉黑胶唱片机与唱针，改为大封面 + 不想听/暂停/下一首/红心 + 频道/本周黑胶/歌词三胶囊（选歌/预载/换源/上报逻辑未动）；build 31→32（project.yml 三处）。
+- 测试：新增 `ApuMusicTests/AppleUITests.swift` 3 条（tokens 数值、强调色 #FF375F 与玻璃 rgba(34,34,38,0.74)、GlobalAmbient/Glass 组件可构建）。本机 Windows 无 Xcode，编译与模拟器截图以 GitHub Actions 为准。
+
+
+### 复审返修（2026-12-23，审核开发打回后）
+- 强调色：`ApuTheme.accent` 改为 `AppleTokens.accent`（#FF375F），全 App 不再有青色/Spotify 绿；FM「再听一遍」去掉 #1DB954，改用白色玻璃胶囊 `ApplePillButtonStyle()`。
+- FM 背景：删除自带黑底+模糊封面与 0.45s 过渡，改复用 `GlobalAmbientBackground`（与主站/播放页同一 `CodaAmbientBackground`，0.8s 换色，暂停固定）；删除无效黑胶唱片机旋转宿主与唱针残留代码。Discover 非嵌入页同样复用全局背景。
+- UI 测试同步新导航：`MusicSmokeTests` 的旧 `导航-FM`/`导航-搜索`/`我的收藏` 改为 `导航-首页/发现/资料库` + `搜索按钮`；FM 从 `首页FM卡` 进入；资料库从 `导航-资料库` 进入；断言旧 FM/搜索标签不存在。新增首页大标题「首页」。
+- 网页端（`feat/apple-ui-web`）：改为按 PWA 契约生成紧凑图标（<28KB、文件名含 sha256 前 10 位）并同步 manifest / index / theme.js / sw.js 版本 `67205bd33e`；修复 `pwa-icons` 与 `theme` 测试。详情页背景改用该页封面流动色。frontend 501/501 通过、mhub-cloud 419/419 通过；截图 1440/390 各 7 页 + 2 秒流动对比 + 切歌前后对比放 `shared/apple-ui/shots/`。
+- iOS 验证：代码提交 `bba4b34`；`ios-package-only` run 51306335312、`ios-unsigned`（单测+模拟器 UI+截图）run 51306410065 排队中（macos-15 runner 容量不足）。本机 Windows 无 Xcode，编译/模拟器截图待 CI 结果。
+
+### Hark 评审返修（2026-12-23，commit 待填）
+- 强调色收敛：#FF375F 只保留在当前 Tab、播放页红心、FM 红心三处；Discover 选中胶囊/选中描边/圆形播放键/胶囊按钮/进度条、播放页随机循环/Slider tint、歌单导入按钮与进度、迷你播放条进度线全部改白色/浅玻璃；删除 `ApuTheme` 与 `accentSoft`。新增 `testAccentOnlyAppearsInWhitelistedLocations` 与 `testNoLegacyHardcodedPaletteColors`。
+- 背景：`GlobalAmbientBackground` 新增 `RecentArtworkStore`（UserDefaults 持久化最新封面 URL），冷启动/未播放时回退最近封面，不再灰底；`testRecentCoverPersistsForColdLaunchAndPausedState` 覆盖。
+- 播放页：暂停封面 `scaleEffect(0.85)`、播放弹回 1.0（spring）；新增音量条（绑定 `player.volume`）；`PlaybackProgressControls` 中间显示音质标「无损 · 24-bit」（非无损显示实际档位）；迷你条封面与播放页封面共用 `matchedGeometryEffect(id: "applePlayerCover")` 命名空间；红心换成玻璃圆钮。
+- FM：`FmPoolTrack` 解码后端 `liked_at`，FM 封面下按北京时间显示「YYYY 年 M 月你喜欢过它」，无数据不显示；`testFMReunionLineFormatsBeijingYearMonth` 覆盖。
+- 硬编码颜色：迷你条副标题/报错改 `AppleTokens.Text.secondary`；全局清理 `Color.gray/orange/pink`、`Color(white:)`、`0x2E2A24`，Discover 场景块改玻璃卡（不再用 Spotify 色块），导入歌单页黑底改透明、按钮改白底。
+- 包校验：桌面 `ApuMusic-0.1.0-build32-unsigned.ipa` 解包 `Info.plist` 确认 `CFBundleVersion=32`、`CFBundleShortVersionString=0.1.0`、bundle `fr.kdns.kenmusic.apu`。
+- CI：Intel 分支 `ci/apple-ui-ios-intel`，打包 run 51308396409 success；本轮 Hark 返修后测试 run 待补。
+
+
+### 二轮复审返修（2026-12-23，审核开发打回：页面黑底遮挡全局背景）
+- 根因：`MusicShell` 已挂全局 `GlobalAmbientBackground`，但搜索、音乐人、资料库/歌单/已下载/喜欢/音频设置等页面自身铺 `.background(Color.black)`，横屏 `CodaCoverFlow` 根视图与导入歌单页也铺黑底，把封面流动背景完全遮住。
+- 修复：`ApuMusicApp.swift` 全部页面级 `.background(Color.black)` 改 `.background(Color.clear)`（10 处）；`CodaCoverFlow` 根 `Color.black` 与背景改透明；`PlaylistImport` 页面黑底改透明、导入按钮改 `AppleTokens.accent`；清掉其余旧绿色 `Color(red: 0.72, green: 0.92, blue: 0.56)`（“播放全部”改白底，其余强调态统一 `#FF375F`）。
+- 回归：`AppleUITests.testPagesDoNotOpaqueBlackOutGlobalAmbientOrUseLegacyGreen` 断言页面/封面流/导入页不再有黑底、FM 复用 `GlobalAmbientBackground` 且无旧绿；UI 测试新增 `apple-ui-首页/发现/资料库/专辑页/播放页/全屏歌词/FM/首页-2s/FM-2s/切换前/切换后` 附件并纳入 `validate_screenshots.py` 必填；FM 桩封面轮换 `cover-hello/2/3` 使切歌换色可验证。
+## build33：后台打断/路由/媒体服务重置修复（分支 `fix/ios-audio-interruption`，基于 `origin/main a8870d3`，build 33，未合 main）
+- 复现：导航播报/抖音小红书等打断后不恢复；拔耳机后可能外放；media services reset 后未重建。
+- 修复：新增 `AudioInterruptionPolicy`：`began` 记录 `wantsPlayback && isPlaying` 与时间，`isPlaying=false`+刷新锁屏+取消 FM 看门狗，保留 `wantsPlayback`；`ended` 时在播且 `.shouldResume` 恢复，无 `.shouldResume` 但打断 ≤60 秒也恢复（常量 `maxUnconditionalResumeSeconds=60`），>60 秒或打断中用户暂停不恢复；`wasSuspended`（`AVAudioSession.InterruptionReason.appWasSuspended`）直接忽略。重新激活在工作线程 `setActive(true)` 后回主线程播放；`AudioSessionGate` 改为 category 只配一次、active 可多次；`play()` 在会话未激活时先异步激活再播。`AudioRouteChangePolicy`：`oldDeviceUnavailable` 暂停不外放、`newDeviceAvailable` 不自动播、其他重套音效。新增 `mediaServicesWereResetNotification` 处理：重配会话、重建当前歌，按 `pendingRebuildPosition` 恢复进度。
+- 构建号：`project.yml` 三处 31→33（Hark 后续消息指定跳过已占用的 build32；详细指令写 32，待确认）。
+- 测试：`AudioInterruptionTests` 10 条覆盖 60 秒常量、shouldResume/30 秒/90 秒、原本暂停、打断中暂停、appWasSuspended、FM 看门狗抑制、路由策略与 gate 多次激活。
+- 验证：Intel 分支 `ci/ios-audio-intel` 打包 run **51313714662 success**，桌面 `ApuMusic-0.1.0-build33-unsigned.ipa`（3,626,415 字节，SHA-256 `b6b7fc999c7d1de3ea77eac7428cf624b92bef48d805079a9065351565a8082d`，解包确认 `CFBundleVersion=33` / 0.1.0 / `fr.kdns.kenmusic.apu`）；单元+UI run **51313705921** 进行中。真机实测（高德/苹果地图/抖音/小红书/来电/Siri/拔耳机/锁屏 30 分钟/FM）需 Hark Pinky 执行。
+
+
 ## build31：CD 无损上限改为仅流量 + 播放解析带 net（分支 `fix/lossless-cellular-only-ios`，基于 build30 `feat/ios-fm-discover-b30` 6df1a48，build 31，未合 main）
 - 规则：服务端只在 `net=cellular` 时把 24bit/192k 等超 CD 音源压到 16bit/44.1–48k CD 无损；Wi-Fi/未带/未知不限。iOS 复用现有 `NWPathMonitor` 的 `expensiveNetwork`（`isExpensive || usesInterfaceType(.cellular)`，含热点），每次 `PlaybackResolver.prepare`/`prepareDirectOpWiki` 传 `networkHint`；`PlaybackRequest` 新增可选 `net`（仅 cellular 时编码，wifi/未知省略），返回的 Worker 音频 URL 附 `net=cellular`；预取记录 `cellular` 标志，网络模式变化时丢弃重取，切网后下一首生效。
 - 验证：按任务要求 iOS 只打 IPA、不跑云端测试；`ios-package-only` run **50647022349 success**（head `cb32591`），桌面 `ApuMusic-0.1.0-build31-unsigned.ipa`（3,617,078 字节，SHA-256 `9cdf92f937dc40ceee73f729529e992b921292fdda5faa6a0e828a70dabcd5ed`，CRC 通过，包内 `fr.kdns.kenmusic.apu` / 0.1.0 / **build31**）。build 30→31（`project.yml` 三处）。真机流量/Wi-Fi 切换由 Ken 装包自验。
