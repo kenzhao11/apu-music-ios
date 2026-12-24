@@ -11,6 +11,58 @@ import signal
 import subprocess
 
 TRANSITION_RECORDING = None
+TRANSITION_MOVIE = "player-cover-transition.mov"
+
+
+def _start_transition_recorder():
+    global TRANSITION_RECORDING
+    try:
+        os.remove(TRANSITION_MOVIE)
+    except OSError:
+        pass
+    # simctl recordVideo 只认真实终端里的 Ctrl-C：直接 kill -INT 会被忽略，
+    # SIGTERM 又会留下 0 字节文件。用 script(1) 包一层 PTY，停止时写入 ^C。
+    process = subprocess.Popen(
+        ["script", "-q", "/dev/null", "xcrun", "simctl", "io", "booted", "recordVideo",
+         "--codec=h264", "--force", TRANSITION_MOVIE],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    TRANSITION_RECORDING = process
+    return process
+
+
+def _stop_transition_recorder(process):
+    global TRANSITION_RECORDING
+    try:
+        if process.stdin is not None:
+            process.stdin.write(b"\x03")
+            process.stdin.flush()
+    except OSError:
+        pass
+    try:
+        code = process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            code = process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            code = process.wait(timeout=2)
+    output = b""
+    try:
+        if process.stdout is not None:
+            output = process.stdout.read() or b""
+    except OSError:
+        pass
+    try:
+        if process.stdin is not None:
+            process.stdin.close()
+    except OSError:
+        pass
+    TRANSITION_RECORDING = None
+    size = os.path.getsize(TRANSITION_MOVIE) if os.path.exists(TRANSITION_MOVIE) else 0
+    tail = output.decode(errors="replace").strip().splitlines()[-6:]
+    print(f"transition stop code={code} movie_bytes={size} log={tail}", file=sys.stderr, flush=True)
+    return code, size
 
 
 ART_BASE = "http://127.0.0.1:18765/api/v1/art"
@@ -172,35 +224,17 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         route = url.path
         if route == "/test-only/transition/start":
-            global TRANSITION_RECORDING
             if TRANSITION_RECORDING is not None:
                 return self.send_json({"error": "recording already active"}, status=409)
-            TRANSITION_RECORDING = subprocess.Popen([
-                "xcrun", "simctl", "io", "booted", "recordVideo", "--codec=h264",
-                "--force", "player-cover-transition.mov"
-            ], stdout=subprocess.DEVNULL, stderr=open("player-cover-transition.log", "w"))
+            _start_transition_recorder()
             return self.send_json({"ok": True})
         if route == "/test-only/transition/stop":
             if TRANSITION_RECORDING is None:
                 return self.send_json({"error": "recording not started"}, status=409)
-            process = TRANSITION_RECORDING
-            process.send_signal(signal.SIGINT)
-            try:
-                code = process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                try:
-                    code = process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    code = process.wait(timeout=5)
-            TRANSITION_RECORDING = None
-            # simctl recordVideo 被 SIGINT 停止时的退出码随 Xcode/平台不同（0/1/2/130
-            # 或 -SIGINT），只要视频文件已写出且非空就算录制成功。
-            movie = "player-cover-transition.mov"
-            size = os.path.getsize(movie) if os.path.exists(movie) else 0
+            code, size = _stop_transition_recorder(TRANSITION_RECORDING)
+            # simctl recordVideo 被 Ctrl-C 停止时的退出码随 Xcode/平台不同，
+            # 只要视频文件已写出且非空就算录制成功。
             valid = size > 0
-            print(f"transition stop code={code} movie_bytes={size}", file=sys.stderr, flush=True)
             return self.send_json({"ok": valid, "code": code, "bytes": size}, status=200 if valid else 500)
         if route == "/health" or route == "/api/v1/health":
             return self.send_json({"ok": True})
