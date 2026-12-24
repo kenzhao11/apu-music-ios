@@ -52,7 +52,12 @@ final class MusicSmokeTests: XCTestCase {
         let fmCard = app.buttons["首页FM卡"]
         XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
         fmCard.tap()
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 8))
+        // 冷启动自动开播 FM 时 fullScreenCover 可能吞掉第一次点击（run 51581269471 偶发），重试一次。
+        if !app.staticTexts["阿噗FM"].waitForExistence(timeout: 4) {
+            XCTAssertTrue(fmCard.waitForExistence(timeout: 4))
+            fmCard.tap()
+        }
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 12))
         let playPause = app.buttons["FM播放控制"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 8))
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
