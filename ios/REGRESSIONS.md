@@ -7,7 +7,7 @@
 
 ## build34：FM 跨轮次切歌与转场录制退出码（2026-12-24）
 - 根因：FM 洗牌池跨轮次重新开始时，随机结果在极端情况下仍可能把刚播完的歌曲放到首位；UI 测试在慢模拟器上先等旧的「暂停」状态（新曲还没切就立即通过）再只用 5 秒等歌名变化，导致超时；录屏桩在不同 Xcode 的 `simctl recordVideo` 收到 SIGINT 后返回 2/130，虽已生成视频却被测试当作 500。
-- 修复：跨轮次显式交换首曲，确保存在其他曲目时不重复首播；UI 测试改为先等歌名变化再确认新歌在播，等待时间提到 20 秒；录屏桩仅在对应退出码且视频非空时视为成功。保留 UI 测试原有切歌去重与 200 状态断言。
+- 修复：跨轮次显式交换首曲，确保存在其他曲目时不重复首播；UI 测试改为先等歌名变化再确认新歌在播，等待时间提到 20 秒；录屏桩在收到 SIGINT（含超时后 terminate）只要视频文件非空即视为录制成功，不再把不同 Xcode 的退出码当失败。保留 UI 测试原有切歌去重与 200 状态断言。
 - 验证：待 GitHub Actions；回归用例 `testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics`、`testPlayerCoverOverlayTransitionRecordingAndPullDown` 覆盖。
 
 ## Hark 三项复审返修（2026-12-23，开发中，未验收）
