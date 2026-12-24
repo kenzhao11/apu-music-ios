@@ -186,15 +186,22 @@ class Handler(BaseHTTPRequestHandler):
             process = TRANSITION_RECORDING
             process.send_signal(signal.SIGINT)
             try:
-                code = process.wait(timeout=15)
+                code = process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                return self.send_json({"error": "recorder did not finish"}, status=500)
+                process.terminate()
+                try:
+                    code = process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    code = process.wait(timeout=5)
             TRANSITION_RECORDING = None
-            # simctl recordVideo exits with SIGINT's platform-specific status
-            # on some Xcode versions even after writing a valid movie.
+            # simctl recordVideo 被 SIGINT 停止时的退出码随 Xcode/平台不同（0/1/2/130
+            # 或 -SIGINT），只要视频文件已写出且非空就算录制成功。
             movie = "player-cover-transition.mov"
-            valid = code == 0 or (code in (2, 130) and os.path.exists(movie) and os.path.getsize(movie) > 0)
-            return self.send_json({"ok": valid}, status=200 if valid else 500)
+            size = os.path.getsize(movie) if os.path.exists(movie) else 0
+            valid = size > 0
+            print(f"transition stop code={code} movie_bytes={size}", file=sys.stderr, flush=True)
+            return self.send_json({"ok": valid, "code": code, "bytes": size}, status=200 if valid else 500)
         if route == "/health" or route == "/api/v1/health":
             return self.send_json({"ok": True})
         if route.startswith("/api/v1/art/"):
