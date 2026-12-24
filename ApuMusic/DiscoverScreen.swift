@@ -100,7 +100,7 @@ struct DiscoverScreen: View {
                         sectionHeading("场景频道")
                         sceneGrid
                         langRow.padding(.top, 16)
-                        sectionHeading("本周黑胶").padding(.top, 28)
+                        sectionHeading("本周黑胶").padding(.top, 12)
                         weeklySection
                     }
                     .padding(.horizontal, 16)
@@ -123,16 +123,16 @@ struct DiscoverScreen: View {
                         ZStack(alignment: .bottomLeading) {
                             Artwork(url: item.1, size: 400)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 172)
+                                .frame(height: 112)
                                 .clipped()
                             LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .center, endPoint: .bottom)
-                            Text(item.0).font(.system(size: 21, weight: .bold)).padding(16)
+                            Text(item.0).font(.system(size: 18, weight: .bold)).padding(12)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .automatic))
-                .frame(height: 172)
+                .frame(height: 112)
                 .padding(.horizontal, 16)
                 .accessibilityIdentifier("发现浏览轮播")
             }
@@ -148,36 +148,33 @@ struct DiscoverScreen: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.6))
-                        .clipShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AppleCircularGlassButtonStyle(size: 36))
                 .accessibilityLabel("返回")
                 .accessibilityIdentifier("发现返回")
             } else {
                 Color.clear.frame(width: 36, height: 36)
             }
             Text("发现")
-                .font(.system(size: 32, weight: .bold))
+                .font(.system(size: AppleTokens.Typography.pageTitle, weight: .bold))
                 .foregroundStyle(.white)
                 .accessibilityIdentifier("发现标题")
             Spacer()
         }
         .padding(.horizontal, 16)
-        .padding(.top, 9)
-        .padding(.bottom, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
     }
 
     private func sectionHeading(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 22, weight: .bold))
             .foregroundStyle(.white)
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
     }
 
     private var sceneGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(FmScene.allCases, id: \.self) { scene in
                 SceneTile(
                     scene: scene,
@@ -318,16 +315,17 @@ private struct SceneTile: View {
 
     var body: some View {
         Button(action: action) {
-            ZStack(alignment: .topLeading) {
-                AppleTokens.Glass.background
+            ZStack(alignment: .bottomLeading) {
                 GeometryReader { geo in
                     if let coverURL {
-                        Artwork(url: coverURL, size: 84)
-                            .rotationEffect(.degrees(25))
-                            .position(x: geo.size.width - 24, y: geo.size.height - 18)
+                        Artwork(url: coverURL, size: max(geo.size.width, geo.size.height))
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    } else {
+                        AppleTokens.Glass.background
                     }
                 }
-                .allowsHitTesting(false)
+                LinearGradient(colors: [.black.opacity(0.10), .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(scene.title)
                         .font(.system(size: 18, weight: .bold))
@@ -349,7 +347,7 @@ private struct SceneTile: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .aspectRatio(1, contentMode: .fit)
+            .frame(height: 86)
             .background(AppleTokens.Glass.background)
             .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card, style: .continuous))
             .overlay(
@@ -536,7 +534,7 @@ private struct WeeklyDetailView: View {
                 .padding(.bottom, 40)
             }
         }
-        .background(SpotifyTheme.background.ignoresSafeArea())
+        .background(Color.clear)
     }
 
     private func hero(visible: [FmWeeklyVisibleTrack], total: Int, listened: Int,

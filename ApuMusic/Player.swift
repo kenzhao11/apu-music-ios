@@ -442,6 +442,10 @@ final class Player: ObservableObject {
             wantsPlayback = true
             activateAudioSession { [weak self] in
                 guard let self else { return }
+                guard AudioInterruptionPolicy.shouldContinuePlaybackAfterActivation(wantsPlayback: self.wantsPlayback) else {
+                    Self.logger.info("audio interruption resume skipped: playback intent cleared during activation")
+                    return
+                }
                 Self.logger.info("audio interruption resumed playback")
                 self.play()
             }
@@ -451,15 +455,16 @@ final class Player: ObservableObject {
     }
 
     @MainActor private func handleMediaServicesReset() {
-        let position = currentPlaybackSeconds()
-        Self.logger.info("media services reset; rebuilding current track at \(position, privacy: .public)")
+        let plan = AudioInterruptionPolicy.mediaServicesResetPlan(
+            wantsPlayback: wantsPlayback, position: currentPlaybackSeconds())
+        Self.logger.info("media services reset; rebuilding current track at \(plan.position, privacy: .public) resume=\(plan.shouldResume, privacy: .public)")
         audioSessionGate.resetCategoryForMediaServicesReset()
         audioSessionActive = false
         clearEngine()
         configureAudioSessionOnce()
         guard current != nil, !queue.isEmpty else { return }
-        pendingRebuildPosition = position
-        prepareCurrent()
+        pendingRebuildPosition = plan.position
+        prepareCurrent(resumePlayback: plan.shouldResume)
     }
 
     /// Run AVAudioSession activation off-main; completion runs on main after.
@@ -1015,7 +1020,7 @@ final class Player: ObservableObject {
         }
     }
 
-    private func prepareCurrent() {
+    private func prepareCurrent(resumePlayback: Bool = true) {
         guard queue.indices.contains(currentIndex) else { return }
         let track = queue[currentIndex]
         guard track.canPlay, !isUnavailable(track) else {
@@ -1043,7 +1048,7 @@ final class Player: ObservableObject {
         if fmActive { FmRecentStore.record(track.id) }
         playbackMessage = "正在准备音频…"
         playbackFailed = false
-        wantsPlayback = true
+        wantsPlayback = resumePlayback
         lyrics.resetForTrack()
         progress.update(position: 0, duration: 0)
         lockScreenArtwork = nil

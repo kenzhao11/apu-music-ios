@@ -50,6 +50,23 @@ struct AudioInterruptionPolicy: Equatable {
               let reason = AVAudioSession.InterruptionReason(rawValue: raw) else { return false }
         return reason == .appWasSuspended
     }
+
+    /// A delayed AVAudioSession activation must not start playback when the
+    /// user paused (or playback intent was cleared) while activation was in flight.
+    static func shouldContinuePlaybackAfterActivation(wantsPlayback: Bool) -> Bool {
+        wantsPlayback
+    }
+
+    struct MediaServicesResetPlan: Equatable {
+        let shouldResume: Bool
+        let position: Double
+    }
+
+    /// Media services reset rebuilds the current track: keep the paused intent
+    /// and the playback position instead of always resuming from zero.
+    static func mediaServicesResetPlan(wantsPlayback: Bool, position: Double) -> MediaServicesResetPlan {
+        MediaServicesResetPlan(shouldResume: wantsPlayback, position: position.isFinite ? max(0, position) : 0)
+    }
 }
 
 /// Route changes: unplugging headphones / losing Bluetooth / CarPlay must pause

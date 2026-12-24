@@ -1,3 +1,4 @@
+import AVKit
 import OSLog
 import SwiftUI
 import UIKit
@@ -50,51 +51,54 @@ struct MusicShell: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let current = player.current {
-                Button { playerPresented = true } label: {
-                    HStack(spacing: 11) {
-                        Artwork(url: current.artworkURL(tier: "medium"), fallbackURL: current.artworkURL(tier: "small"), size: 42, track: current)
-                            .matchedGeometryEffect(id: "applePlayerCover", in: playerCoverNamespace, isSource: !playerPresented)
-                            .opacity(playerPresented ? 0 : 1)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(current.song).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(player.playbackFailed ? player.playbackMessage : current.singer)
-                                .font(.system(size: 11)).foregroundStyle(AppleTokens.Text.secondary).lineLimit(1)
+                HStack(spacing: 11) {
+                    Button { playerPresented = true } label: {
+                        HStack(spacing: 11) {
+                            Artwork(url: current.artworkURL(tier: "medium"), fallbackURL: current.artworkURL(tier: "small"), size: 42, track: current)
+                                .matchedGeometryEffect(id: "applePlayerCover", in: playerCoverNamespace, isSource: !playerPresented)
+                                .opacity(playerPresented ? 0 : 1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(current.song).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                                Text(player.playbackFailed ? player.playbackMessage : current.singer)
+                                    .font(.system(size: 11)).foregroundStyle(AppleTokens.Text.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
                         }
-                        Spacer(minLength: 4)
-                        Button { player.toggle() } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 18, weight: .semibold)).frame(width: 42, height: 42)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
-                        .accessibilityIdentifier("迷你播放控制")
-                        Button { Task { await player.next() } } label: {
-                            Image(systemName: "forward.end.fill")
-                                .font(.system(size: 18, weight: .semibold)).frame(width: 36, height: 42)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("下一首")
-                        .accessibilityIdentifier("迷你下一首")
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .frame(height: 58)
-                    .foregroundStyle(AppleTokens.Text.primary)
-                    .appleGlass(cornerRadius: 29)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .overlay(alignment: .bottomLeading) {
-                        GeometryReader { proxy in
-                            Rectangle().fill(Color.white.opacity(0.86))
-                                .frame(width: proxy.size.width * progressFraction, height: 2)
-                        }
-                        .frame(height: 2)
+                    .buttonStyle(.plain)
+                    // 不能把播放/下一首嵌在外层 Button 里：嵌套 Button 会让
+                    // “打开迷你播放器”的点击失效（UI 测试与真实点击都打不开播放页）。
+                    .accessibilityIdentifier("打开迷你播放器")
+                    Button { player.toggle() } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 18, weight: .semibold)).frame(width: 42, height: 42)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+                    .accessibilityIdentifier("迷你播放控制")
+                    Button { Task { await player.next() } } label: {
+                        Image(systemName: "forward.end.fill")
+                            .font(.system(size: 18, weight: .semibold)).frame(width: 36, height: 42)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("迷你下一首")
+                    .accessibilityIdentifier("迷你下一首")
                 }
-                .buttonStyle(.plain)
-                // 不能用 accessibilityElement(children:.contain)：会让整条变成 Other 元素，
-                // UI 测试按 Button 查“打开迷你播放器”找不到（已有测试的既定期待）。
-                .accessibilityIdentifier("打开迷你播放器")
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .frame(height: 58)
+                .foregroundStyle(AppleTokens.Text.primary)
+                .appleGlass(cornerRadius: 29)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .overlay(alignment: .bottomLeading) {
+                    GeometryReader { proxy in
+                        Rectangle().fill(Color.white.opacity(0.86))
+                            .frame(width: proxy.size.width * progressFraction, height: 2)
+                    }
+                    .frame(height: 2)
+                }
             }
             HStack(spacing: 10) {
                 HStack(spacing: 0) {
@@ -197,6 +201,12 @@ struct MusicShell: View {
             guard phase == .active else { return }
             Task { @MainActor in await FmEventQueue.shared.flush() }
         }
+        .onChange(of: player.current?.id) { _ in
+            if let track = player.current { RecentTracksStore.record(track) }
+        }
+        .onAppear {
+            if let track = player.current { RecentTracksStore.record(track) }
+        }
     }
 
     private func logOrientationSize(_ size: CGSize) {
@@ -246,91 +256,68 @@ struct HomeScreen: View {
     var openFm: () -> Void = {}
     @State private var tracks: [Track] = []
     @State private var playlists: [PlaylistSummary] = []
+    @State private var weekly: FmWeeklyResponse?
+    @State private var recent: [Track] = RecentTracksStore.load()
     @State private var error = ""
     @State private var isLoading = true
     @EnvironmentObject private var player: Player
 
+    private var recentShelf: [Track] {
+        recent.isEmpty ? Array(tracks.prefix(12)) : recent
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 30) {
-                    Text("首页")
-                        .font(.system(size: AppleTokens.Typography.pageTitle, weight: .bold))
-                        .foregroundStyle(AppleTokens.Text.primary)
-                        .accessibilityIdentifier("首页标题")
-                    if !tracks.isEmpty {
-                        Button { player.setQueue(tracks, start: tracks[0]); openPlayer() } label: {
-                            ZStack(alignment: .bottomLeading) {
-                                Artwork(url: tracks[0].artworkURL(tier: "large"), size: 280, track: tracks[0])
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 184)
-                                    .clipped()
-                                LinearGradient(colors: [.clear, .black.opacity(0.74)], startPoint: .center, endPoint: .bottom)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("为你推荐").font(.system(size: 13, weight: .semibold))
-                                    Text(tracks[0].song).font(.system(size: 23, weight: .bold))
-                                    Text(tracks[0].singer).font(.system(size: 13)).foregroundStyle(AppleTokens.Text.secondary)
-                                }.padding(16)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
-                            .contentShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("首页推荐大卡")
-                    }
-                    HStack(spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 26) {
+                    HStack(alignment: .center) {
+                        Text("首页")
+                            .font(.system(size: AppleTokens.Typography.pageTitle, weight: .bold))
+                            .foregroundStyle(AppleTokens.Text.primary)
+                            .accessibilityIdentifier("首页标题")
+                        Spacer()
                         Image("ApuMascot")
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 36, height: 36)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                        Text(Date.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()).capitalized)
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }.padding(.top, 8)
-                    Button { openFm() } label: {
-                        HStack(spacing: 18) {
-                            Image("ApuMascot").resizable().scaledToFill().frame(width: 104, height: 104).clipShape(RoundedRectangle(cornerRadius: 12))
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text("APU FM · 深夜电台").font(.system(size: 12, weight: .medium)).foregroundStyle(AppleTokens.Text.secondary)
-                                Text("今夜的温柔，留给王菲").font(.system(size: 22, weight: .bold)).foregroundStyle(AppleTokens.Text.primary).lineLimit(2)
-                                Text("根据你的红心歌曲持续播放").font(.system(size: 13)).foregroundStyle(AppleTokens.Text.secondary)
-                                Text("开始收听").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 16).padding(.vertical, 8)
-                                    .background(Capsule().fill(AppleTokens.Glass.chip))
-                                    .overlay(Capsule().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(18)
-                        .appleGlass(cornerRadius: AppleTokens.Radius.card)
+                            .frame(width: 38, height: 38)
+                            .clipShape(Circle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("首页FM卡")
                     sectionTitle("为你推荐", trailing: "")
-                    if isLoading && tracks.isEmpty {
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 14) {
+                            fmCard
+                            if let entry = weekly?.current { weeklyCard(entry) }
+                            if let first = tracks.first { recommendCard(first) }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .scrollIndicators(.hidden)
+                    sectionTitle("最近播放", trailing: "")
+                    if isLoading && recentShelf.isEmpty {
                         ForEach(0..<6, id: \.self) { _ in TrackSkeletonRow() }
-                    } else {
+                    } else if !recentShelf.isEmpty {
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 15) {
-                                ForEach(tracks) { track in
-                                    Button { player.setQueue(tracks, start: track); openPlayer() } label: {
+                                ForEach(recentShelf) { track in
+                                    Button { player.setQueue(recentShelf, start: track); openPlayer() } label: {
                                         VStack(alignment: .leading, spacing: 8) {
-                                            Artwork(url: track.artworkURL(tier: "medium"), fallbackURL: track.artworkURL(tier: "small"), size: 158, track: track)
+                                            Artwork(url: track.artworkURL(tier: "medium"), fallbackURL: track.artworkURL(tier: "small"), size: 132, track: track)
                                             Text(track.song).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                                             Text(track.singer).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                                         }
-                                        .frame(width: 158, alignment: .leading)
+                                        .frame(width: 132, alignment: .leading)
                                         .opacity(track.canPlay ? 1 : 0.48)
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityIdentifier("歌曲-\(track.song)")
+                                    .accessibilityIdentifier("最近播放-\(track.song)")
                                 }
                             }
                             .padding(.vertical, 2)
-                        }.scrollIndicators(.hidden)
+                        }
+                        .scrollIndicators(.hidden)
                     }
                     if !playlists.isEmpty {
-                        sectionTitle("为你挑选的歌单", trailing: "")
+                        sectionTitle("歌单", trailing: "")
                         ScrollView(.horizontal) {
                             LazyHStack(spacing: 14) {
                                 ForEach(playlists) { playlist in
@@ -343,10 +330,6 @@ struct HomeScreen: View {
                                 }
                             }
                         }.scrollIndicators(.hidden)
-                    }
-                    if let current = player.current {
-                        sectionTitle("接着听", trailing: "")
-                        TrackRow(track: current, index: 1, active: true) { openPlayer() }
                     }
                     if !error.isEmpty { Text(error).foregroundStyle(.secondary).font(.subheadline) }
                 }
@@ -389,7 +372,96 @@ struct HomeScreen: View {
             }
         }
         .background(Color.clear)
+        .onAppear { recent = RecentTracksStore.load() }
+        .onChange(of: player.current?.id) { _ in
+            if let track = player.current { RecentTracksStore.record(track) }
+            recent = RecentTracksStore.load()
+        }
     }
+
+    private var fmCard: some View {
+        Button { openFm() } label: {
+            ZStack(alignment: .bottomLeading) {
+                Artwork(url: player.current?.artworkURL(tier: "large"), size: 320, track: player.current)
+                    .frame(width: 300, height: 184)
+                    .clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("APU FM · 深夜电台").font(.system(size: 12, weight: .semibold)).foregroundStyle(AppleTokens.Text.secondary)
+                    Text("今夜的温柔，留给王菲").font(.system(size: 22, weight: .bold)).foregroundStyle(AppleTokens.Text.primary).lineLimit(2)
+                    Text("根据你的红心歌曲持续播放").font(.system(size: 13)).foregroundStyle(AppleTokens.Text.secondary)
+                }.padding(16)
+            }
+            .frame(width: 300, height: 184)
+            .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: AppleTokens.Radius.card).stroke(AppleTokens.Glass.border, lineWidth: 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("首页FM卡")
+    }
+
+    private func weeklyCard(_ entry: FmWeeklyEntry) -> some View {
+        let total = entry.total ?? entry.tracks.count
+        let listened = FmWeeklyView.listenedCount(entry)
+        return Button {
+            let visible = FmWeeklyView.visibleTracks(entry)
+            guard !visible.isEmpty else { return }
+            player.playWeekly(week: entry.week, tracks: visible.map(\.track), startIndex: FmWeeklyView.firstUnheardIndex(visible))
+            openFm()
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                Artwork(url: weeklyCoverURL(entry), size: 320)
+                    .frame(width: 300, height: 184)
+                    .clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("本周黑胶 · \(FmWeeklyView.dateRange(entry.week))").font(.system(size: 12, weight: .semibold)).foregroundStyle(AppleTokens.Text.secondary)
+                    Text(entry.title ?? "本周黑胶").font(.system(size: 22, weight: .bold)).foregroundStyle(AppleTokens.Text.primary).lineLimit(2)
+                    Text("\(total) 首 · 已听 \(listened)/\(total)").font(.system(size: 13)).foregroundStyle(AppleTokens.Text.secondary)
+                }.padding(16)
+            }
+            .frame(width: 300, height: 184)
+            .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: AppleTokens.Radius.card).stroke(AppleTokens.Glass.border, lineWidth: 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("首页本周黑胶卡")
+    }
+
+    private func recommendCard(_ track: Track) -> some View {
+        Button { player.setQueue(tracks, start: track); openPlayer() } label: {
+            ZStack(alignment: .bottomLeading) {
+                Artwork(url: track.artworkURL(tier: "large"), size: 320, track: track)
+                    .frame(width: 300, height: 184)
+                    .clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.74)], startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("为你推荐").font(.system(size: 13, weight: .semibold))
+                    Text(track.song).font(.system(size: 23, weight: .bold))
+                    Text(track.singer).font(.system(size: 13)).foregroundStyle(AppleTokens.Text.secondary)
+                }.padding(16)
+            }
+            .frame(width: 300, height: 184)
+            .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+            .contentShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("首页推荐大卡")
+    }
+
+    private func weeklyCoverURL(_ entry: FmWeeklyEntry) -> URL? {
+        if let url = Track.artworkURL(MusicAPI.resolveResourceURLString(entry.coverURL), tier: nil) { return url }
+        if let first = entry.covers?.first, let url = Track.artworkURL(MusicAPI.resolveResourceURLString(first), tier: nil) {
+            return url
+        }
+        if let first = entry.tracks.first, let url = Track.artworkURL(MusicAPI.resolveResourceURLString(first.cover), tier: nil) {
+            return url
+        }
+        return nil
+    }
+
     private func sectionTitle(_ title: String, trailing: String) -> some View {
         HStack {
             Text(title).font(.system(size: AppleTokens.Typography.groupTitle, weight: .bold)).foregroundStyle(AppleTokens.Text.primary).accessibilityIdentifier(title)
@@ -407,6 +479,13 @@ struct HomeScreen: View {
             let collection = try await playlistResponse
             tracks = TrackDeduplicator.merge(home.tracks)
             playlists = collection.playlists
+            if let fetched = try? await MusicAPI.fmWeekly() {
+                weekly = fetched
+                FmWeeklyCache.save(fetched)
+            } else {
+                weekly = FmWeeklyCache.load()
+            }
+            recent = RecentTracksStore.load()
             error = tracks.isEmpty ? "暂时没有推荐歌曲" : ""
         } catch { self.error = "暂时无法加载内容，请下拉重试。" }
     }
@@ -793,6 +872,11 @@ struct LibraryScreen: View {
             .background(Color.clear)
             .navigationTitle("资料库")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink { AudioSettingsScreen() } label: { Image(systemName: "slider.horizontal.3") }
+                        .accessibilityLabel("音频设置")
+                        .accessibilityIdentifier("音频设置")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { creatingPlaylist = true } label: { Label("新建歌单", systemImage: "plus") }
@@ -824,40 +908,56 @@ struct LibraryScreen: View {
     private var portraitList: some View {
         List {
             Section("资料库") {
-                NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
-                    Label("喜欢的歌曲", systemImage: "heart.fill")
-                        .overlay(alignment: .trailing) { Text("\(favoriteLibrary.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
+                NavigationLink { LibraryPlaylistsScreen(openPlayer: openPlayer) } label: {
+                    Label("歌单", systemImage: "music.note.list")
+                }
+                NavigationLink { LibraryArtistsScreen(openPlayer: openPlayer) } label: {
+                    Label("歌手", systemImage: "music.mic")
+                }
+                NavigationLink { LibraryAlbumsScreen(openPlayer: openPlayer) } label: {
+                    Label("专辑", systemImage: "square.stack")
+                }
+                NavigationLink { LibrarySongsScreen(openPlayer: openPlayer) } label: {
+                    Label("歌曲", systemImage: "music.note")
                 }
                 NavigationLink { DownloadedScreen(openPlayer: openPlayer) } label: {
                     Label("已下载", systemImage: "arrow.down.circle")
                         .overlay(alignment: .trailing) { Text("\(DownloadStore.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
                 }
-                NavigationLink { AudioSettingsScreen() } label: {
-                    Label("音频设置", systemImage: "slider.horizontal.3")
-                }.accessibilityIdentifier("音频设置")
-            }
-            Section("你的歌单") {
-                ForEach(localPlaylists) { playlist in
-                    NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
-                        HStack(spacing: 12) {
-                            Artwork(url: playlist.tracks.first?.artwork, size: 50)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(playlist.name).font(.system(size: 15, weight: .medium))
-                                Text("\(playlist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.padding(.vertical, 2)
-                    }
+                NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
+                    Label("喜欢的歌曲", systemImage: "heart.fill")
+                        .overlay(alignment: .trailing) { Text("\(favoriteLibrary.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
                 }
-                ForEach(summaries) { playlist in
-                    NavigationLink { PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer) } label: {
-                        HStack(spacing: 12) {
-                            Artwork(url: playlist.cover.flatMap(URL.init(string:)), size: 50)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(playlist.name).font(.system(size: 15, weight: .medium))
-                                Text("\(playlist.trackCount ?? 0) 首歌曲").font(.caption).foregroundStyle(.secondary)
+            }
+            if !localPlaylists.isEmpty || !summaries.isEmpty {
+                Section("最近添加") {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
+                        ForEach(localPlaylists) { playlist in
+                            NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
+                                LibraryCoverCard(
+                                    title: playlist.name,
+                                    subtitle: "\(playlist.tracks.count) 首歌曲",
+                                    coverURL: playlist.tracks.first(where: { $0.artwork != nil })?.artworkURL(tier: "large"),
+                                    tracks: playlist.tracks
+                                )
                             }
-                        }.padding(.vertical, 2)
-                    }.accessibilityIdentifier("导入歌单-\(playlist.id)")
+                            .buttonStyle(.plain)
+                        }
+                        ForEach(summaries) { playlist in
+                            NavigationLink { PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer) } label: {
+                                LibraryCoverCard(
+                                    title: playlist.name,
+                                    subtitle: "\(playlist.trackCount ?? 0) 首歌曲",
+                                    coverURL: playlist.cover.flatMap { Track.artworkURL($0, tier: "large") },
+                                    tracks: []
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("导入歌单-\(playlist.id)")
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                 }
             }
         }
@@ -957,6 +1057,171 @@ struct LibraryScreen: View {
         localPlaylists = LibraryStore.playlists
         do { let value: PlaylistResponse = try await MusicAPI.get("local/imported-playlists"); summaries = value.playlists }
         catch { }
+    }
+}
+
+private func libraryAllTracks(favorites: FavoriteLibrary, localPlaylists: [LocalPlaylist]) -> [Track] {
+    var seen = Set<String>()
+    var result: [Track] = []
+    for track in favorites.tracks + localPlaylists.flatMap(\.tracks) + DownloadStore.tracks.map(\.track) {
+        if seen.insert(track.id).inserted { result.append(track) }
+    }
+    return result
+}
+
+private struct LibraryCoverCard: View {
+    let title: String
+    let subtitle: String
+    let coverURL: URL?
+    let tracks: [Track]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PlaylistArtwork(url: coverURL, tracks: tracks, size: 132)
+                .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge))
+                .overlay(RoundedRectangle(cornerRadius: AppleTokens.Radius.coverLarge).stroke(AppleTokens.coverRing, lineWidth: 0.5))
+            Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+            Text(subtitle).font(.system(size: 12)).foregroundStyle(AppleTokens.Text.secondary).lineLimit(1)
+        }
+        .foregroundStyle(AppleTokens.Text.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TrackListScreen: View {
+    var title: String
+    var tracks: [Track]
+    var openPlayer: () -> Void
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        List {
+            if tracks.isEmpty {
+                Text("暂无歌曲").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary)
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                TrackRow(track: track, index: index + 1, active: !track.canPlay) {
+                    guard track.canPlay else { player.markUnavailable(track); return }
+                    player.setQueue(tracks, start: track)
+                    openPlayer()
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct LibraryPlaylistsScreen: View {
+    var openPlayer: () -> Void
+    @State private var summaries: [PlaylistSummary] = []
+    @State private var localPlaylists = LibraryStore.playlists
+
+    var body: some View {
+        List {
+            ForEach(localPlaylists) { playlist in
+                NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
+                    HStack(spacing: 12) {
+                        Artwork(url: playlist.tracks.first?.artwork, size: 50)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(playlist.name).font(.system(size: 15, weight: .medium))
+                            Text("\(playlist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical, 2)
+                }
+            }
+            ForEach(summaries) { playlist in
+                NavigationLink { PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer) } label: {
+                    HStack(spacing: 12) {
+                        Artwork(url: playlist.cover.flatMap(URL.init(string:)), size: 50)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(playlist.name).font(.system(size: 15, weight: .medium))
+                            Text("\(playlist.trackCount ?? 0) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical, 2)
+                }.accessibilityIdentifier("导入歌单-\(playlist.id)")
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .navigationTitle("歌单").navigationBarTitleDisplayMode(.inline)
+        .task {
+            localPlaylists = LibraryStore.playlists
+            if let value: PlaylistResponse = try? await MusicAPI.get("local/imported-playlists") { summaries = value.playlists }
+        }
+    }
+}
+
+private struct LibraryArtistsScreen: View {
+    var openPlayer: () -> Void
+    @EnvironmentObject private var favorites: FavoriteLibrary
+    @State private var localPlaylists = LibraryStore.playlists
+
+    private var tracks: [Track] { libraryAllTracks(favorites: favorites, localPlaylists: localPlaylists) }
+    private var singers: [String] {
+        Array(Set(tracks.map { $0.singer.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    }
+
+    var body: some View {
+        List {
+            if singers.isEmpty {
+                Text("暂无歌手").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary)
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(singers, id: \.self) { singer in
+                NavigationLink {
+                    TrackListScreen(title: singer, tracks: tracks.filter { $0.singer == singer }, openPlayer: openPlayer)
+                } label: {
+                    Label(singer, systemImage: "music.mic")
+                }
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .navigationTitle("歌手").navigationBarTitleDisplayMode(.inline)
+        .onAppear { localPlaylists = LibraryStore.playlists }
+    }
+}
+
+private struct LibraryAlbumsScreen: View {
+    var openPlayer: () -> Void
+    @EnvironmentObject private var favorites: FavoriteLibrary
+    @State private var localPlaylists = LibraryStore.playlists
+
+    private var tracks: [Track] { libraryAllTracks(favorites: favorites, localPlaylists: localPlaylists) }
+    private var albums: [String] {
+        Array(Set(tracks.compactMap { $0.album?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    }
+
+    var body: some View {
+        List {
+            if albums.isEmpty {
+                Text("暂无专辑").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary)
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(albums, id: \.self) { album in
+                NavigationLink {
+                    TrackListScreen(title: album, tracks: tracks.filter { $0.album == album }, openPlayer: openPlayer)
+                } label: {
+                    Label(album, systemImage: "square.stack")
+                }
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .navigationTitle("专辑").navigationBarTitleDisplayMode(.inline)
+        .onAppear { localPlaylists = LibraryStore.playlists }
+    }
+}
+
+private struct LibrarySongsScreen: View {
+    var openPlayer: () -> Void
+    @EnvironmentObject private var favorites: FavoriteLibrary
+    @State private var localPlaylists = LibraryStore.playlists
+
+    var body: some View {
+        TrackListScreen(title: "歌曲", tracks: libraryAllTracks(favorites: favorites, localPlaylists: localPlaylists), openPlayer: openPlayer)
+            .onAppear { localPlaylists = LibraryStore.playlists }
     }
 }
 
@@ -1423,8 +1688,7 @@ struct NowPlayingScreen: View {
                         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = true }
                     }
                     .playerExclusionZone()
-                    queueButton
-                        .padding(.top, 12)
+                    bottomControls
                 }
                 .padding(.horizontal, 23).padding(.bottom, 22)
             }
@@ -1446,7 +1710,7 @@ struct NowPlayingScreen: View {
                     downloadProgress
                     playbackButtons
                     volumeControl
-                    queueButton
+                    bottomControls
                     playbackStatus
                 }
                 .padding(.horizontal, 16)
@@ -1496,10 +1760,9 @@ struct NowPlayingScreen: View {
                 Image(systemName: isFavorite ? "heart.fill" : "heart")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(isFavorite ? AppleTokens.accent : Color.white)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(AppleTokens.Glass.chip))
-                    .overlay(Circle().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
             }
+            .buttonStyle(AppleCircularGlassButtonStyle(size: 36))
+            .accessibilityLabel(isFavorite ? "取消喜欢" : "喜欢")
             Button { if let current = player.current { downloads.download(current) } } label: {
                 if let state = downloads.states[player.current?.id ?? ""] {
                     TrackDownloadControl(state: state, size: 22)
@@ -1509,10 +1772,8 @@ struct NowPlayingScreen: View {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 20)).foregroundStyle(.white)
                 }
             }
+            .buttonStyle(AppleCircularGlassButtonStyle(size: 36))
             .accessibilityLabel("下载歌曲")
-            .frame(width: 36, height: 36)
-            .background(Circle().fill(AppleTokens.Glass.chip))
-            .overlay(Circle().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
         }
     }
 
@@ -1565,11 +1826,25 @@ struct NowPlayingScreen: View {
         }
     }
 
-    private var queueButton: some View {
-        HStack {
-            Spacer()
-            Button { showingQueue = true } label: { Label("播放队列", systemImage: "list.bullet").foregroundStyle(.white) }
-        }.font(.system(size: 14))
+    private var bottomControls: some View {
+        HStack(spacing: 34) {
+            Button {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showingFullLyrics = true }
+            } label: {
+                Label("歌词", systemImage: "quote.bubble")
+            }
+            .accessibilityLabel("全屏歌词")
+            AppleRoutePicker()
+                .frame(width: 28, height: 28)
+                .accessibilityLabel("投放")
+            Button { showingQueue = true } label: {
+                Label("队列", systemImage: "list.bullet")
+            }
+            .accessibilityLabel("播放队列")
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.white)
+        .padding(.top, 6)
     }
 
     @ViewBuilder
@@ -2012,6 +2287,18 @@ struct PlayingLyrics: View {
             }.frame(height: height)
         }
     }
+}
+
+struct AppleRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = .white
+        picker.activeTintColor = .white
+        picker.prioritizesVideoDevices = false
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 struct PlaybackProgressControls: View {

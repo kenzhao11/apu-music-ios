@@ -19,10 +19,15 @@ struct FmScreen: View {
             background
             VStack(spacing: 16) {
                 ZStack {
-                    Text("阿噗FM")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .accessibilityIdentifier("FM标题")
+                    VStack(spacing: 2) {
+                        Text("阿噗FM")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .accessibilityIdentifier("FM标题")
+                        Text("APU FM / 深夜电台")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(AppleTokens.Text.secondary)
+                    }
                     HStack {
                         Button {
                             showingDiscover = true
@@ -30,11 +35,8 @@ struct FmScreen: View {
                             Image(systemName: "rectangle.grid.2x2.fill")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
-                                .background(Circle().fill(AppleTokens.Glass.chip))
-                                .overlay(Circle().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AppleCircularGlassButtonStyle(size: 40))
                         .accessibilityLabel("发现")
                         .accessibilityIdentifier("FM发现按钮")
                         Spacer()
@@ -42,6 +44,7 @@ struct FmScreen: View {
                     .padding(.horizontal, 16)
                 }
                 .padding(.top, 8)
+                channelPills
                 Spacer(minLength: 4)
                 stage
                 meta
@@ -79,11 +82,7 @@ struct FmScreen: View {
                                     if displayedTrack == nil { displayedTrack = player.current }
                                 }
                             }
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Color.white.opacity(0.18)))
+                            .buttonStyle(ApplePillButtonStyle())
                             .accessibilityIdentifier("FM重试按钮")
                         }
                     }
@@ -106,6 +105,38 @@ struct FmScreen: View {
         }
         .onChange(of: player.current?.id) { _ in
             withAnimation(AppleTokens.Motion.spring) { displayedTrack = player.current }
+        }
+    }
+
+    private var channelPills: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(FmScene.allCases, id: \.self) { scene in
+                    let selected = player.fmScene == scene
+                    Button(scene.title) {
+                        _ = player.selectFmChannel(scene: scene, lang: player.fmLang)
+                    }
+                    .buttonStyle(ApplePillButtonStyle(prominent: selected))
+                    .accessibilityIdentifier("FM频道-\(scene.title)")
+                }
+                Menu {
+                    ForEach(FmLang.allCases, id: \.self) { lang in
+                        Button(lang.title) {
+                            _ = player.selectFmChannel(scene: player.fmScene, lang: lang)
+                        }
+                    }
+                } label: {
+                    Text(player.fmLang.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 40)
+                        .background(Capsule().fill(AppleTokens.Glass.chip))
+                        .overlay(Capsule().stroke(AppleTokens.Glass.border, lineWidth: 0.5))
+                }
+                .accessibilityIdentifier("FM语种")
+            }
+            .padding(.horizontal, 16)
         }
     }
 

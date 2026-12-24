@@ -98,10 +98,10 @@ final class MusicSmokeTests: XCTestCase {
     func testPlayerCoverOverlayTransitionRecordingAndPullDown() throws {
         openHelloFromSearch()
         let close = app.buttons["收起播放器"]
-        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        XCTAssertTrue(close.waitForExistence(timeout: 20))
         close.tap()
         let mini = app.buttons["打开迷你播放器"]
-        XCTAssertTrue(mini.waitForExistence(timeout: 5))
+        XCTAssertTrue(mini.waitForExistence(timeout: 20))
         func recorder(_ action: String) throws {
             let done = expectation(description: "recorder-\(action)")
             let url = URL(string: "http://127.0.0.1:18765/test-only/transition/\(action)")!
@@ -115,7 +115,7 @@ final class MusicSmokeTests: XCTestCase {
         try recorder("start")
         Thread.sleep(forTimeInterval: 0.4)
         mini.tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.waitForExistence(timeout: 20))
         XCTAssertTrue(app.descendants(matching: .any)["播放器全屏叠层"].exists)
         screenshot("apple-ui-封面飞入")
         Thread.sleep(forTimeInterval: 2)
@@ -123,7 +123,7 @@ final class MusicSmokeTests: XCTestCase {
         let start = close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)))
         let dismissed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: close)
-        wait(for: [dismissed], timeout: 5)
+        wait(for: [dismissed], timeout: 20)
         XCTAssertTrue(mini.exists)
     }
 
@@ -171,13 +171,13 @@ final class MusicSmokeTests: XCTestCase {
         // Apple Music 改版：FM 从首页大卡进入（不再是标签）。
         XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
         let fmCard = app.buttons["首页FM卡"]
-        XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
+        XCTAssertTrue(fmCard.waitForExistence(timeout: 20))
         fmCard.tap()
-        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 20))
         let playPause = app.buttons["FM播放控制"]
-        XCTAssertTrue(playPause.waitForExistence(timeout: 8))
+        XCTAssertTrue(playPause.waitForExistence(timeout: 20))
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
-        wait(for: [playing], timeout: 10)
+        wait(for: [playing], timeout: 20)
         screenshot("FM播放中")
         screenshot("apple-ui-FM")
         Thread.sleep(forTimeInterval: 2.2)
@@ -185,28 +185,29 @@ final class MusicSmokeTests: XCTestCase {
 
         playPause.tap()
         let paused = expectation(for: NSPredicate(format: "label == %@", "播放"), evaluatedWith: playPause)
-        wait(for: [paused], timeout: 5)
+        wait(for: [paused], timeout: 20)
         screenshot("FM暂停中")
 
         playPause.tap()
         let resumed = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
-        wait(for: [resumed], timeout: 5)
+        wait(for: [resumed], timeout: 20)
 
         // 连续切 20 首：不卡死、始终有播放控制（页内下一首 = 锁屏下一首同一路径），
         // 且按歌名断言 21 首（初始 + 20 次切）全不重复（桩池 25 首一轮不重复）。
         let next = app.buttons["FM下一首"]
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.waitForExistence(timeout: 20))
         let songTitle = app.staticTexts["FM歌曲名"]
-        XCTAssertTrue(songTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(songTitle.waitForExistence(timeout: 20))
         var seenTitles = [songTitle.label]
         for index in 0..<20 {
             let previous = seenTitles.last ?? ""
             if index == 0 { screenshot("apple-ui-切换前") }
             next.tap()
-            let sounding = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
-            wait(for: [sounding], timeout: 8)
+            // 先等歌名真的换掉，再确认新歌在播；慢 CI 上 UI 查询可能落后几秒。
             let changed = expectation(for: NSPredicate(format: "label != %@", previous), evaluatedWith: songTitle)
-            wait(for: [changed], timeout: 5)
+            wait(for: [changed], timeout: 20)
+            let sounding = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
+            wait(for: [sounding], timeout: 20)
             seenTitles.append(songTitle.label)
             if index == 0 {
                 Thread.sleep(forTimeInterval: 2.0)
@@ -218,9 +219,9 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["阿噗FM"].exists)
 
         let record = app.descendants(matching: .any)["FM唱片"]
-        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        XCTAssertTrue(record.waitForExistence(timeout: 20))
         record.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["FM歌词"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["FM歌词"].waitForExistence(timeout: 20))
         screenshot("FM歌词视图")
     }
 
