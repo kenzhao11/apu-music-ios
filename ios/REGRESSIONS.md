@@ -7,8 +7,8 @@
 
 ## build34：FM 跨轮次切歌与转场录制环境兼容（2026-12-24）
 - 根因：FM 洗牌池跨轮次重新开始时，随机结果在极端情况下仍可能把刚播完的歌曲放到首位；UI 测试在慢模拟器上先等旧的「暂停」状态（新曲还没切就立即通过）再只用 5 秒等歌名变化，导致超时；转场录制用例在托管 macos-15 arm64 runner 上必然失败——虚拟化 VideoToolbox 缺 paravirt 编码器（日志 `IOServiceMatching failed for: AppleM2ScalerParavirtDriver`），`simctl recordVideo` 启动后 10 秒内既不停也不写帧，终止后视频 0 字节，桩返回 500（SIGINT/terminate/PTY Ctrl-C 三种停法都是 `code=-15 movie_bytes=0`）。
-- 修复：跨轮次显式交换首曲，确保存在其他曲目时不重复首播；UI 测试改为先等歌名变化再确认新歌在播，等待时间提到 20 秒；录屏桩继续用 `script(1)` PTY Ctrl-C 停止并在视频非空时返回 200，0 字节时明确返回 503「simulator_video_unavailable」而不谎报成功；转场用例把录屏当附加证据（只接受 200/503，其它状态仍失败），并在转场期间连续截 12 帧 `apple-ui-封面转场-NN`（`apple-ui-封面飞入` 保留）作为任何环境都可复现的逐帧转场证据，原有收起/打开/叠层/下拉关闭/迷你条断言全部保留。保留 UI 测试原有切歌去重与 200 状态断言。
-- 验证：待 GitHub Actions（run 见交付回报）；回归用例 `testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics`、`testPlayerCoverOverlayTransitionRecordingAndPullDown` 覆盖。
+- 修复：跨轮次显式交换首曲，确保存在其他曲目时不重复首播；UI 测试改为先等歌名变化再确认新歌在播，等待时间提到 20 秒；录屏桩继续用 `script(1)` PTY Ctrl-C 停止并在视频非空时返回 200，0 字节时明确返回 503「simulator_video_unavailable」而不谎报成功；转场用例把录屏当附加证据（只接受 200/503，其它状态仍失败），并在叠层出现后连续截 12 帧 `apple-ui-封面转场-NN`（`apple-ui-封面飞入` 保留）留作播放叠层逐帧画面证据，原有收起/打开/叠层/下拉关闭/迷你条断言全部保留。保留 UI 测试原有切歌去重与 200 状态断言。
+- 验证：run 51573914751（commit 267c155，workflow_dispatch 全量）成功，单测 185/185、UI 15/15 共 200 条全过；见交付回报。注意：叠层动画本身在 `mini.tap()` 等待静默后才截图，逐帧截图只记录叠层出现后的播放画面，转场动画视频仍需真实 Mac 的 VideoToolbox 环境录制。回归用例 `testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics`、`testPlayerCoverOverlayTransitionRecordingAndPullDown` 覆盖。
 
 ## Hark 三项复审返修（2026-12-23，开发中，未验收）
 - 根因：播放器通过 sheet 跨展示层共享 matchedGeometryEffect，不能形成封面转场；无损标签硬编码 24-bit；fmLikedAtMS 插入位置截断了 selectFmChannel 的 @discardableResult。
