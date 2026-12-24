@@ -900,13 +900,18 @@ final class Player: ObservableObject {
         } else {
             channelPool = fmPool
         }
-        let roundTracks = FmQueue.shuffledPool(
+        var roundTracks = FmQueue.shuffledPool(
             channelPool,
             excluding: fmDisabledIDs.union(unavailableTrackIDs),
             avoidingFirstID: avoidingFirstID,
             recentIDs: recentIDs)
         fmRound += 1
         Self.logger.info("fm shuffle round=\(self.fmRound, privacy: .public) pool=\(roundTracks.count, privacy: .public) recent=\(recentIDs.count, privacy: .public) moved_to_tail=\(FmQueue.movedRecentToTail, privacy: .public) scene=\(channel.scene.rawValue, privacy: .public) lang=\(channel.lang.rawValue, privacy: .public)")
+        if roundTracks.count > 1, let avoidingFirstID,
+           roundTracks.first?.id == avoidingFirstID,
+           let swapIndex = roundTracks.dropFirst().firstIndex(where: { $0.id != avoidingFirstID }) {
+            roundTracks.swapAt(0, swapIndex)
+        }
         guard let first = roundTracks.first else {
             playbackMessage = "FM 池子是空的"
             playbackFailed = true

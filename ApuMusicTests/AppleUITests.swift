@@ -86,6 +86,7 @@ final class AppleUITests: XCTestCase {
             if entry.hasPrefix("ApuMusicApp.swift:") {
                 return entry.contains("selectedTab == index ? AppleTokens.accent")
                     || entry.contains("isFavorite ? AppleTokens.accent")
+                    || entry.contains("player.current?.id == track.id ? AppleTokens.accent")
             }
             if entry.hasPrefix("FmScreen.swift:") {
                 return entry.contains("favorites.contains($0)") && entry.contains("AppleTokens.accent")

@@ -144,13 +144,12 @@ struct ApplePillButtonStyle: ButtonStyle {
 }
 
 /// Round glass icon button (back, download, more, search, favorite).
-struct AppleCircleGlassButtonStyle: ButtonStyle {
+struct AppleCircularGlassButtonStyle: ButtonStyle {
     var size: CGFloat = 40
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(Circle().fill(AppleTokens.Glass.chip))
             .overlay(Circle().stroke(AppleTokens.Glass.border, lineWidth: 0.5))

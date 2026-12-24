@@ -1,5 +1,10 @@
 # iOS 已修复问题
 
+## build34：FM 跨轮次切歌与转场录制退出码（2026-12-24）
+- 根因：FM 洗牌池跨轮次重新开始时，随机结果在极端情况下仍可能把刚播完的歌曲放到首位；录屏桩在不同 Xcode 的 `simctl recordVideo` 收到 SIGINT 后返回 2/130，虽已生成视频却被测试当作 500。
+- 修复：跨轮次显式交换首曲，确保存在其他曲目时不重复首播；录屏桩仅在对应退出码且视频已生成时视为成功。保留 UI 测试原有切歌去重与 200 状态断言。
+- 验证：待 GitHub Actions；回归用例 `testFmTabOpensFullscreenPlaysPausesSwitchesAndShowsLyrics`、`testPlayerCoverOverlayTransitionRecordingAndPullDown` 覆盖。
+
 ## Hark 三项复审返修（2026-12-23，开发中，未验收）
 - 根因：播放器通过 sheet 跨展示层共享 matchedGeometryEffect，不能形成封面转场；无损标签硬编码 24-bit；fmLikedAtMS 插入位置截断了 selectFmChannel 的 @discardableResult。
 - 测试先行：2734e7f；独立 Intel 红测分支 fix/apple-ui-hark-three-red @4a63371，run 51335310254 **failure**，失败日志确认 AppleUITests 找不到尚未实现的 PlaybackQualityDetail（预期编译红）。

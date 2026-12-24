@@ -189,7 +189,10 @@ class Handler(BaseHTTPRequestHandler):
             except subprocess.TimeoutExpired:
                 return self.send_json({"error": "recorder did not finish"}, status=500)
             TRANSITION_RECORDING = None
-            return self.send_json({"ok": code == 0}, status=200 if code == 0 else 500)
+            # simctl recordVideo exits with SIGINT's platform-specific status
+            # on some Xcode versions even after writing a valid movie.
+            valid = code == 0 or (code in (2, 130) and __import__("os").path.exists("player-cover-transition.mov"))
+            return self.send_json({"ok": valid}, status=200 if valid else 500)
         if route == "/health" or route == "/api/v1/health":
             return self.send_json({"ok": True})
         if route.startswith("/api/v1/art/"):

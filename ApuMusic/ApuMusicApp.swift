@@ -68,6 +68,13 @@ struct MusicShell: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
                         .accessibilityIdentifier("迷你播放控制")
+                        Button { Task { await player.next() } } label: {
+                            Image(systemName: "forward.end.fill")
+                                .font(.system(size: 18, weight: .semibold)).frame(width: 36, height: 42)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("下一首")
+                        .accessibilityIdentifier("迷你下一首")
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
@@ -251,6 +258,26 @@ struct HomeScreen: View {
                         .font(.system(size: AppleTokens.Typography.pageTitle, weight: .bold))
                         .foregroundStyle(AppleTokens.Text.primary)
                         .accessibilityIdentifier("首页标题")
+                    if !tracks.isEmpty {
+                        Button { player.setQueue(tracks, start: tracks[0]); openPlayer() } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                Artwork(url: tracks[0].artworkURL(tier: "large"), size: 280, track: tracks[0])
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 184)
+                                    .clipped()
+                                LinearGradient(colors: [.clear, .black.opacity(0.74)], startPoint: .center, endPoint: .bottom)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("为你推荐").font(.system(size: 13, weight: .semibold))
+                                    Text(tracks[0].song).font(.system(size: 23, weight: .bold))
+                                    Text(tracks[0].singer).font(.system(size: 13)).foregroundStyle(AppleTokens.Text.secondary)
+                                }.padding(16)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+                            .contentShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("首页推荐大卡")
+                    }
                     HStack(spacing: 10) {
                         Image("ApuMascot")
                             .resizable()
@@ -764,7 +791,7 @@ struct LibraryScreen: View {
                 .statusBarHidden(geometry.size.width > geometry.size.height)
             }
             .background(Color.clear)
-            .navigationTitle("我的收藏")
+            .navigationTitle("资料库")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -796,24 +823,20 @@ struct LibraryScreen: View {
 
     private var portraitList: some View {
         List {
-            Section("设置") {
-                NavigationLink { AudioSettingsScreen() } label: {
-                    Label("音频设置", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityIdentifier("音频设置")
-            }
-            Section {
-                    NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
+            Section("资料库") {
+                NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
                     Label("喜欢的歌曲", systemImage: "heart.fill")
-                        .foregroundStyle(.white)
-                            .overlay(alignment: .trailing) { Text("\(favoriteLibrary.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
+                        .overlay(alignment: .trailing) { Text("\(favoriteLibrary.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
                 }
-            }
-            Section("你的歌单") {
                 NavigationLink { DownloadedScreen(openPlayer: openPlayer) } label: {
                     Label("已下载", systemImage: "arrow.down.circle")
                         .overlay(alignment: .trailing) { Text("\(DownloadStore.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
                 }
+                NavigationLink { AudioSettingsScreen() } label: {
+                    Label("音频设置", systemImage: "slider.horizontal.3")
+                }.accessibilityIdentifier("音频设置")
+            }
+            Section("你的歌单") {
                 ForEach(localPlaylists) { playlist in
                     NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
                         HStack(spacing: 12) {
@@ -968,18 +991,7 @@ struct PlaylistScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if let detail {
-                    HStack(spacing: 20) {
-                        PlaylistArtwork(url: detail.cover.flatMap(URL.init(string:)), tracks: detail.items, size: 132)
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(detail.name).font(.system(size: 21, weight: .bold)).lineLimit(3)
-                            Text("\(detail.items.count) 首歌曲").font(.subheadline).foregroundStyle(.secondary)
-                            Button { if let first = detail.items.first(where: \.canPlay) { player.setQueue(detail.items, start: first); openPlayer() } } label: {
-                                Label("播放全部", systemImage: "play.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
-                                    .padding(.horizontal, 16).padding(.vertical, 10).background(Color.white).clipShape(Capsule())
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }.padding(.top, 14)
+                    AppleCollectionHeader(title: detail.name, tracks: detail.items, coverURL: detail.cover.flatMap(URL.init(string:)), openPlayer: openPlayer)
                     ForEach(Array(detail.items.enumerated()), id: \.element.id) { index, track in
                         TrackRow(track: track, index: index + 1, active: !track.canPlay) {
                             guard track.canPlay else { player.markUnavailable(track); return }
@@ -1060,6 +1072,8 @@ struct LocalPlaylistScreen: View {
 
     private var portraitList: some View {
         List {
+            AppleCollectionHeader(title: playlist.name, tracks: tracks, openPlayer: openPlayer)
+                .listRowBackground(Color.clear)
             if missingCount > 0 {
                 Text("\(missingCount) 首暂无音源，已留在歌单里\(rematchMessage.isEmpty ? "" : "：\(rematchMessage)")")
                     .font(.system(size: 13))
@@ -2048,6 +2062,16 @@ struct TrackRow: View {
                 if unavailable { player.markUnavailable(track) } else { action() }
             } label: {
                 HStack(spacing: 11) {
+                ZStack {
+                    Text("\(index)")
+                        .font(.system(size: 12, design: .rounded))
+                        .opacity(player.current?.id == track.id ? 0 : 1)
+                    if player.current?.id == track.id {
+                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                            .symbolRenderingMode(.hierarchical)
+                    }
+                }
+                .frame(width: 20)
                 Artwork(url: track.artworkURL(tier: "medium"), fallbackURL: track.artworkURL(tier: "small"), size: 42, track: track)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.song).font(.system(size: 14, weight: .medium)).lineLimit(1)
@@ -2104,7 +2128,7 @@ struct TrackRow: View {
         .padding(.horizontal, 5)
         .frame(height: 64)
         .opacity(unavailable ? 0.45 : 1)
-        .foregroundStyle(unavailable ? Color.secondary : Color.white)
+        .foregroundStyle(unavailable ? Color.secondary : (player.current?.id == track.id ? AppleTokens.accent : Color.white))
     }
     private func addFavorite() {
         favorites.toggle(track)

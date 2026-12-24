@@ -95,6 +95,7 @@ struct DiscoverScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     topBar
+                    browseHero
                     VStack(alignment: .leading, spacing: 0) {
                         sectionHeading("场景频道")
                         sceneGrid
@@ -106,6 +107,34 @@ struct DiscoverScreen: View {
                     .padding(.top, 6)
                     .padding(.bottom, 48)
                 }
+            }
+        }
+    }
+
+    private var browseHero: some View {
+        let candidates = player.fmPoolRaw.compactMap { item -> (String, URL)? in
+            guard let raw = item.cover, let url = Track.artworkURL(MusicAPI.resolveResourceURLString(raw), tier: "large") else { return nil }
+            return (item.title, url)
+        }
+        return Group {
+            if !candidates.isEmpty {
+                TabView {
+                    ForEach(Array(candidates.prefix(5).enumerated()), id: \.offset) { _, item in
+                        ZStack(alignment: .bottomLeading) {
+                            Artwork(url: item.1, size: 400)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 172)
+                                .clipped()
+                            LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .center, endPoint: .bottom)
+                            Text(item.0).font(.system(size: 21, weight: .bold)).padding(16)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: AppleTokens.Radius.card))
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .automatic))
+                .frame(height: 172)
+                .padding(.horizontal, 16)
+                .accessibilityIdentifier("发现浏览轮播")
             }
         }
     }
