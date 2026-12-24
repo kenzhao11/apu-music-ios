@@ -1,5 +1,10 @@
 # iOS 已修复问题
 
+## build37：搜索/已下载歌曲播放页没有海报（真机 iOS 26 反馈）
+- 根因：迷你播放条与播放页封面用了跨层级 `matchedGeometryEffect(id: "applePlayerCover")`；在真机 iOS 26 上该匹配失效——迷你条封面被错位渲染到屏幕右侧边缘（build34/35 真机截图已看到）、播放页封面消失（FM 页封面没走 matched，所以正常）。
+- 修复：去掉迷你条与播放页封面的 `matchedGeometryEffect`，各自独立渲染 `Artwork`（播放页仍保留播放/暂停 1↔0.85 缩放与 `歌曲封面` 标识，叠层改为透明度过渡）；mini 条封面回到播放条左侧，搜索/已下载/歌单歌曲点开播放页都能看到海报。同步更新 `AppleUITests` 源级断言（不再要求 matchedGeometryEffect，改断言独立封面）与 `MusicSmokeTests` 播放页封面尺寸断言；build 36→37（project.yml 三处）。
+- 验证：待 GitHub Actions（build37 全量 run）；真机待 Ken 安装验证。
+
 ## build36：资料库/已下载真机仍黑 + Dock 四标签/搜索右上角 + 阿噗FM 返回（2026-12-24 真机反馈）
 - 根因：build35 只在页面根视图补铺背景，模拟器（iOS 18.5）下 List 透明可见，但真机（iOS 26）`List` 仍铺不透明底色把资料库/已下载等列表页盖黑；阿噗FM 之前是 fullScreenCover 全屏弹层且没有返回入口，进入后无法手势或按钮回首页。
 - 修复：新增 `AmbientListComponents.swift`（`AmbientCard`/`AmbientNavRow`/`AmbientSectionHeader`/`AmbientRowDivider`），把资料库、歌单/歌手/专辑/歌曲列表、本地歌单、已下载、喜欢、音频设置全部改成 ScrollView+玻璃卡片行（与首页/歌单详情同一套 ScrollView 渲染，真机已证彩色），行内编辑保留（编辑/完成切换 + 红减号）；Dock 改四标签 首页、阿噗FM、发现、资料库（`导航-阿噗FM`），搜索移到首页右上角（`搜索按钮`）；首页 FM 卡切到阿噗FM 标签（不再 fullScreenCover），阿噗FM 左上角加返回按钮 `FM返回按钮` 并支持下滑 / 左边缘右滑手势返回首页；阿噗FM 标签内不重复迷你播放条；build 35→36（project.yml 三处）。

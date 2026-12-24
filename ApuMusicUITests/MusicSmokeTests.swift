@@ -109,6 +109,11 @@ final class MusicSmokeTests: XCTestCase {
 
         firstHello.tap()
         XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
+        // build37: 真机 iOS 26 上跨层级 matchedGeometryEffect 会让播放页海报消失/迷你条封面错位；
+        // 搜索歌曲进入播放页后封面必须独立存在且为海报尺寸。
+        let cover = app.descendants(matching: .any)["歌曲封面"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 8), "搜索歌曲播放页应显示封面")
+        XCTAssertGreaterThan(cover.frame.width, 100, "播放页封面应有海报尺寸，实际 \(cover.frame)")
         let playPause = app.buttons["全屏播放控制"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 8))
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)

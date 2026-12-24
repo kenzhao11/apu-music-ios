@@ -31,7 +31,6 @@ struct MusicShell: View {
     @State private var selectedTab = 0
     @State private var playerPresented = false
     @State private var searchPresented = false
-    @Namespace private var playerCoverNamespace
     private let tabs: [(String, String, Int)] = [
         ("house", "首页", 0), ("radio", "阿噗FM", 1), ("safari", "发现", 2), ("square.stack", "资料库", 3)
     ]
@@ -57,8 +56,6 @@ struct MusicShell: View {
                     Button { playerPresented = true } label: {
                         HStack(spacing: 11) {
                             Artwork(url: current.artworkURL(tier: "medium"), fallbackURL: current.artworkURL(tier: "small"), size: 42, track: current)
-                                .matchedGeometryEffect(id: "applePlayerCover", in: playerCoverNamespace, isSource: !playerPresented)
-                                .opacity(playerPresented ? 0 : 1)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(current.song).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                                 Text(player.playbackFailed ? player.playbackMessage : current.singer)
@@ -137,10 +134,10 @@ struct MusicShell: View {
         .overlay {
             ZStack {
                 if playerPresented {
-                    NowPlayingScreen(coverNamespace: playerCoverNamespace, closePlayer: { playerPresented = false })
+                    NowPlayingScreen(closePlayer: { playerPresented = false })
                         .environmentObject(player)
                         .accessibilityIdentifier("播放器全屏叠层")
-                        .transition(.identity)
+                        .transition(.opacity)
                         .zIndex(1)
                 }
             }
@@ -1708,7 +1705,6 @@ struct AudioSettingsScreen: View {
 }
 
 struct NowPlayingScreen: View {
-    var coverNamespace: Namespace.ID
     var closePlayer: () -> Void
     private let logger = Logger(subsystem: "ApuMusic", category: "lyrics")
     @EnvironmentObject private var player: Player
@@ -1864,7 +1860,9 @@ struct NowPlayingScreen: View {
         .shadow(color: .black.opacity(0.42), radius: 26, y: 14)
         .scaleEffect(player.isPlaying ? 1 : 0.85)
         .animation(AppleTokens.Motion.spring, value: player.isPlaying)
-        .matchedGeometryEffect(id: "applePlayerCover", in: coverNamespace)
+        // 真机 iOS 26 上跨层级 matchedGeometryEffect 会把迷你条封面错位到屏幕
+        // 右侧、播放页封面消失（FM 页不走 matched 所以正常）；改为各自独立渲染
+        // 封面 + 缩放/淡入，保证搜索/已下载歌曲播放页都有海报。
         .contentShape(Rectangle())
         .accessibilityLabel("歌曲封面")
         .accessibilityHint("上滑下一首，下滑上一首")

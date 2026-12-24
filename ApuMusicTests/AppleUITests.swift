@@ -162,7 +162,8 @@ final class AppleUITests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("ApuMusic/ApuMusicApp.swift"), encoding: .utf8)
         XCTAssertFalse(source.contains(".sheet(isPresented: $playerPresented)"))
-        XCTAssertTrue(source.contains("isSource: !playerPresented"))
+        XCTAssertFalse(source.contains("matchedGeometryEffect(id: \"applePlayerCover\""),
+                       "iOS 26 真机 matchedGeometryEffect 会让迷你条封面错位、播放页海报消失")
         XCTAssertTrue(source.contains("closePlayer:"))
         XCTAssertTrue(source.contains("播放器全屏叠层"))
     }
@@ -177,14 +178,16 @@ final class AppleUITests: XCTestCase {
         XCTAssertLessThan(liked.lowerBound, channel.lowerBound)
     }
 
-    func testNowPlayingHasCoverScaleVolumeQualityAndMatchedTransition() throws {
+    func testNowPlayingHasCoverScaleVolumeQualityAndStableCover() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("ApuMusic/ApuMusicApp.swift"), encoding: .utf8)
         XCTAssertTrue(source.contains("scaleEffect(player.isPlaying ? 1 : 0.85)"), "暂停封面应缩到 0.85")
         XCTAssertTrue(source.contains("音量条"), "播放页应有音量条")
         XCTAssertTrue(source.contains("无损 · 24-bit"), "进度条中间应显示音质标")
-        XCTAssertTrue(source.contains("matchedGeometryEffect(id: \"applePlayerCover\""), "迷你条到播放页应有封面飞入转场")
+        XCTAssertTrue(source.contains(".accessibilityLabel(\"歌曲封面\")"), "播放页封面应独立渲染并带封面标识")
+        XCTAssertFalse(source.contains("matchedGeometryEffect(id: \"applePlayerCover\""),
+                       "不能用跨层级 matchedGeometryEffect（真机 iOS 26 海报会消失）")
         XCTAssertFalse(source.contains("Color.orange"), "迷你条报错不应使用 orange")
     }
 }
