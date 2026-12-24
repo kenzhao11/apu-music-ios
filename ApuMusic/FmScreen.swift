@@ -6,18 +6,25 @@ import UIKit
 /// （与主站/播放页同一套 GlobalAmbientBackground / CodaAmbientBackground，
 /// 换色 0.8 秒），中心大封面、点封面切换歌词；FM 选歌/预载/换源/上报逻辑不动。
 struct FmScreen: View {
+    /// build36: 阿噗FM 成为底部 Dock 标签（嵌入空间）时的返回首页回调。
+    var onClose: (() -> Void)? = nil
+    var embedded: Bool = false
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
     @State private var displayedTrack: Track?
     @State private var showingLyrics = false
     @State private var showingDiscover = false
+    @GestureState private var pullDown: CGFloat = 0
 
-    private var recordSize: CGFloat { min(UIScreen.main.bounds.width - 64, 340) }
+    private var recordSize: CGFloat {
+        if embedded { return min(UIScreen.main.bounds.width - 112, 250) }
+        return min(UIScreen.main.bounds.width - 64, 340)
+    }
 
     var body: some View {
         ZStack {
             background
-            VStack(spacing: 16) {
+            VStack(spacing: embedded ? 10 : 16) {
                 ZStack {
                     VStack(spacing: 2) {
                         Text("阿噗FM")
@@ -29,6 +36,17 @@ struct FmScreen: View {
                             .foregroundStyle(AppleTokens.Text.secondary)
                     }
                     HStack {
+                        if let onClose {
+                            Button(action: onClose) {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                            .buttonStyle(AppleCircularGlassButtonStyle(size: 40))
+                            .accessibilityLabel("返回首页")
+                            .accessibilityIdentifier("FM返回按钮")
+                        }
+                        Spacer()
                         Button {
                             showingDiscover = true
                         } label: {
@@ -39,11 +57,10 @@ struct FmScreen: View {
                         .buttonStyle(AppleCircularGlassButtonStyle(size: 40))
                         .accessibilityLabel("发现")
                         .accessibilityIdentifier("FM发现按钮")
-                        Spacer()
                     }
                     .padding(.horizontal, 16)
                 }
-                .padding(.top, 8)
+                .padding(.top, embedded ? 0 : 8)
                 channelPills
                 Spacer(minLength: 4)
                 stage
@@ -93,6 +110,28 @@ struct FmScreen: View {
         }
         .clipped()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // build36：进入阿噗FM必须能回首页——左上角返回按钮 + 下滑手势 / 左边缘右滑返回。
+        .offset(y: pullDown)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 20)
+                .updating($pullDown) { value, state, _ in
+                    guard embedded else { return }
+                    if value.startLocation.x < 22, value.translation.width > 0,
+                       abs(value.translation.width) > abs(value.translation.height) {
+                        state = min(value.translation.width, 140)
+                    } else if value.translation.height > 0,
+                              abs(value.translation.height) > abs(value.translation.width) {
+                        state = min(value.translation.height, 160)
+                    }
+                }
+                .onEnded { value in
+                    guard embedded, let onClose else { return }
+                    let edgeSwipe = value.startLocation.x < 22 && value.translation.width > 70
+                        && abs(value.translation.width) > abs(value.translation.height)
+                    if edgeSwipe || value.translation.height > 110 { onClose() }
+                }
+        )
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: pullDown)
         // 根容器不能挂 accessibilityIdentifier：SwiftUI 会把它覆盖到全部子元素上
         // （子按钮的 FM播放控制/FM下一首 会被改成同一个 id），故不挂、测试按标题文本查。
         .task {

@@ -27,15 +27,13 @@ struct MusicShell: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
     @Environment(\.scenePhase) private var scenePhase
-    // build21: 首页移出标签栏（代码保留、不再出现也不再请求 recommendations/home，
-    // 顺带省 D1 额度）；默认停在 FM 标签。标签顺序：FM、搜索、我的收藏。
+    // build36: 底部 Dock 四个入口：首页、阿噗FM、发现、资料库；搜索移到首页右上角。
     @State private var selectedTab = 0
     @State private var playerPresented = false
     @State private var searchPresented = false
-    @State private var fmPresented = false
     @Namespace private var playerCoverNamespace
     private let tabs: [(String, String, Int)] = [
-        ("house", "首页", 0), ("safari", "发现", 1), ("square.stack", "资料库", 2)
+        ("house", "首页", 0), ("radio", "阿噗FM", 1), ("safari", "发现", 2), ("square.stack", "资料库", 3)
     ]
     private var ambientURL: URL? {
         player.current?.artworkURL(tier: "medium") ?? player.current?.artworkURL(tier: "small")
@@ -44,13 +42,17 @@ struct MusicShell: View {
         VStack(spacing: 0) {
             Group {
                 switch selectedTab {
-                case 0: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { searchPresented = true }, openFm: { fmPresented = true })
-                case 1: DiscoverScreen(embedded: true)
+                case 0: HomeScreen(openPlayer: { playerPresented = true }, openSearch: { searchPresented = true }, openFm: { selectedTab = 1 })
+                case 1: FmScreen(onClose: { selectedTab = 0 }, embedded: true)
+                    .environmentObject(player)
+                    .environmentObject(favorites)
+                case 2: DiscoverScreen(embedded: true)
                 default: LibraryScreen(openPlayer: { playerPresented = true })
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let current = player.current {
+            // 阿噗FM 标签本身就是播放页，不再重复迷你播放条；其余标签保留。
+            if let current = player.current, selectedTab != 1 {
                 HStack(spacing: 11) {
                     Button { playerPresented = true } label: {
                         HStack(spacing: 11) {
@@ -100,24 +102,15 @@ struct MusicShell: View {
                     .frame(height: 2)
                 }
             }
-            HStack(spacing: 10) {
-                HStack(spacing: 0) {
-                    ForEach(tabs, id: \.2) { icon, title, index in
-                        tab(icon, title, index)
-                            .accessibilityIdentifier("导航-\(title)")
-                    }
+            // 四个标签各自占满 Dock 宽度；搜索已移到首页右上角。
+            HStack(spacing: 0) {
+                ForEach(tabs, id: \.2) { icon, title, index in
+                    tab(icon, title, index)
+                        .accessibilityIdentifier("导航-\(title)")
                 }
-                .padding(.vertical, 6)
-                .appleGlass(cornerRadius: 28)
-                Button {
-                    searchPresented = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                }
-                .buttonStyle(AppleCircleGlassButtonStyle(size: 52))
-                .accessibilityLabel("搜索")
-                .accessibilityIdentifier("搜索按钮")
             }
+            .padding(.vertical, 6)
+            .appleGlass(cornerRadius: 28)
             .padding(.horizontal, 14)
             .padding(.top, 4)
             .padding(.bottom, 2)
@@ -157,9 +150,6 @@ struct MusicShell: View {
             SearchScreen(openPlayer: { searchPresented = false; playerPresented = true }, focusOnOpen: true, onCancel: { searchPresented = false }, closeOnCancel: true)
                 .environmentObject(player)
                 .preferredColorScheme(.dark)
-        }
-        .fullScreenCover(isPresented: $fmPresented) {
-            FmScreen().environmentObject(player).environmentObject(favorites).preferredColorScheme(.dark)
         }
         .alert("收藏提示", isPresented: Binding(
             get: { favorites.errorMessage != nil },
@@ -276,11 +266,11 @@ struct HomeScreen: View {
                             .foregroundStyle(AppleTokens.Text.primary)
                             .accessibilityIdentifier("首页标题")
                         Spacer()
-                        Image("ApuMascot")
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 38, height: 38)
-                            .clipShape(Circle())
+                        // 搜索从底部 Dock 移到首页右上角。
+                        Button(action: openSearch) { Image(systemName: "magnifyingglass") }
+                            .buttonStyle(AppleCircleGlassButtonStyle(size: 42))
+                            .accessibilityLabel("搜索")
+                            .accessibilityIdentifier("搜索按钮")
                     }
                     sectionTitle("为你推荐", trailing: "")
                     ScrollView(.horizontal) {
@@ -894,31 +884,37 @@ struct LibraryScreen: View {
     }
 
     private var portraitList: some View {
-        List {
-            Section("资料库") {
-                NavigationLink { LibraryPlaylistsScreen(openPlayer: openPlayer) } label: {
-                    Label("歌单", systemImage: "music.note.list")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                AmbientSectionHeader(title: "资料库").padding(.top, 4)
+                AmbientCard {
+                    NavigationLink { LibraryPlaylistsScreen(openPlayer: openPlayer) } label: {
+                        AmbientNavRow(icon: "music.note.list", title: "歌单")
+                    }.buttonStyle(.plain)
+                    AmbientRowDivider()
+                    NavigationLink { LibraryArtistsScreen(openPlayer: openPlayer) } label: {
+                        AmbientNavRow(icon: "music.mic", title: "歌手")
+                    }.buttonStyle(.plain)
+                    AmbientRowDivider()
+                    NavigationLink { LibraryAlbumsScreen(openPlayer: openPlayer) } label: {
+                        AmbientNavRow(icon: "square.stack", title: "专辑")
+                    }.buttonStyle(.plain)
+                    AmbientRowDivider()
+                    NavigationLink { LibrarySongsScreen(openPlayer: openPlayer) } label: {
+                        AmbientNavRow(icon: "music.note", title: "歌曲")
+                    }.buttonStyle(.plain)
+                    AmbientRowDivider()
+                    NavigationLink { DownloadedScreen(openPlayer: openPlayer) } label: {
+                        AmbientNavRow(icon: "arrow.down.circle", title: "已下载", detail: "\(DownloadStore.tracks.count) 首")
+                    }.buttonStyle(.plain)
+                    AmbientRowDivider()
+                    NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
+                        AmbientNavRow(icon: "heart.fill", title: "喜欢的歌曲", detail: "\(favoriteLibrary.tracks.count) 首")
+                    }.buttonStyle(.plain)
                 }
-                NavigationLink { LibraryArtistsScreen(openPlayer: openPlayer) } label: {
-                    Label("歌手", systemImage: "music.mic")
-                }
-                NavigationLink { LibraryAlbumsScreen(openPlayer: openPlayer) } label: {
-                    Label("专辑", systemImage: "square.stack")
-                }
-                NavigationLink { LibrarySongsScreen(openPlayer: openPlayer) } label: {
-                    Label("歌曲", systemImage: "music.note")
-                }
-                NavigationLink { DownloadedScreen(openPlayer: openPlayer) } label: {
-                    Label("已下载", systemImage: "arrow.down.circle")
-                        .overlay(alignment: .trailing) { Text("\(DownloadStore.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
-                }
-                NavigationLink { FavoriteScreen(openPlayer: openPlayer) } label: {
-                    Label("喜欢的歌曲", systemImage: "heart.fill")
-                        .overlay(alignment: .trailing) { Text("\(favoriteLibrary.tracks.count) 首").font(.caption).foregroundStyle(.secondary) }
-                }
-            }
-            if !localPlaylists.isEmpty || !summaries.isEmpty {
-                Section("最近添加") {
+                .padding(.horizontal, 16)
+                if !localPlaylists.isEmpty || !summaries.isEmpty {
+                    AmbientSectionHeader(title: "最近添加").padding(.top, 6)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
                         ForEach(localPlaylists) { playlist in
                             NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
@@ -941,16 +937,14 @@ struct LibraryScreen: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("导入歌单-\(playlist.id)")
                         }
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                    .padding(.horizontal, 16)
                 }
             }
+            .padding(.top, 6)
+            .padding(.bottom, 28)
         }
-        .scrollContentBackground(.hidden)
-        .background(Color.clear)
     }
 
     private var landscapeCoverFlow: some View {
@@ -1084,22 +1078,29 @@ private struct TrackListScreen: View {
     @EnvironmentObject private var player: Player
 
     var body: some View {
-        List {
-            if tracks.isEmpty {
-                Text("暂无歌曲").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary)
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                TrackRow(track: track, index: index + 1, active: !track.canPlay) {
-                    guard track.canPlay else { player.markUnavailable(track); return }
-                    player.setQueue(tracks, start: track)
-                    openPlayer()
+        ScrollView {
+            VStack(spacing: 0) {
+                if tracks.isEmpty {
+                    Text("暂无歌曲").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary).padding(.top, 28)
+                } else {
+                    AmbientCard {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                            TrackRow(track: track, index: index + 1, active: !track.canPlay) {
+                                guard track.canPlay else { player.markUnavailable(track); return }
+                                player.setQueue(tracks, start: track)
+                                openPlayer()
+                            }
+                            .padding(.horizontal, 10)
+                            if index < tracks.count - 1 { AmbientRowDivider(leading: 12) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                .listRowBackground(Color.clear)
             }
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
+        .screenAmbientBackground()
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -1110,31 +1111,55 @@ private struct LibraryPlaylistsScreen: View {
     @State private var localPlaylists = LibraryStore.playlists
 
     var body: some View {
-        List {
-            ForEach(localPlaylists) { playlist in
-                NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
-                    HStack(spacing: 12) {
-                        Artwork(url: playlist.tracks.first?.artwork, size: 50)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(playlist.name).font(.system(size: 15, weight: .medium))
-                            Text("\(playlist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(localPlaylists) { playlist in
+                    NavigationLink { LocalPlaylistScreen(playlist: playlist, openPlayer: openPlayer) } label: {
+                        HStack(spacing: 12) {
+                            Artwork(url: playlist.tracks.first?.artwork, size: 50)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(playlist.name).font(.system(size: 15, weight: .medium))
+                                Text("\(playlist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(AppleTokens.Text.tertiary)
                         }
-                    }.padding(.vertical, 2)
+                        .foregroundStyle(AppleTokens.Text.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    AmbientRowDivider(leading: 14)
+                }
+                ForEach(summaries) { playlist in
+                    NavigationLink { PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer) } label: {
+                        HStack(spacing: 12) {
+                            Artwork(url: playlist.cover.flatMap(URL.init(string:)), size: 50)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(playlist.name).font(.system(size: 15, weight: .medium))
+                                Text("\(playlist.trackCount ?? 0) 首歌曲").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(AppleTokens.Text.tertiary)
+                        }
+                        .foregroundStyle(AppleTokens.Text.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            ForEach(summaries) { playlist in
-                NavigationLink { PlaylistScreen(id: playlist.id, title: playlist.name, openPlayer: openPlayer) } label: {
-                    HStack(spacing: 12) {
-                        Artwork(url: playlist.cover.flatMap(URL.init(string:)), size: 50)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(playlist.name).font(.system(size: 15, weight: .medium))
-                            Text("\(playlist.trackCount ?? 0) 首歌曲").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.padding(.vertical, 2)
-                }.accessibilityIdentifier("导入歌单-\(playlist.id)")
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(AppleTokens.Glass.background)
             }
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppleTokens.Glass.border, lineWidth: 0.5)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
+        .screenAmbientBackground()
         .navigationTitle("歌单").navigationBarTitleDisplayMode(.inline)
         .task {
             localPlaylists = LibraryStore.playlists
@@ -1154,20 +1179,28 @@ private struct LibraryArtistsScreen: View {
     }
 
     var body: some View {
-        List {
-            if singers.isEmpty {
-                Text("暂无歌手").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary)
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(singers, id: \.self) { singer in
-                NavigationLink {
-                    TrackListScreen(title: singer, tracks: tracks.filter { $0.singer == singer }, openPlayer: openPlayer)
-                } label: {
-                    Label(singer, systemImage: "music.mic")
+        ScrollView {
+            VStack(spacing: 0) {
+                if singers.isEmpty {
+                    Text("暂无歌手").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary).padding(.top, 28)
+                } else {
+                    AmbientCard {
+                        ForEach(Array(singers.enumerated()), id: \.element) { index, singer in
+                            NavigationLink {
+                                TrackListScreen(title: singer, tracks: tracks.filter { $0.singer == singer }, openPlayer: openPlayer)
+                            } label: {
+                                AmbientNavRow(icon: "music.mic", title: singer)
+                            }.buttonStyle(.plain)
+                            if index < singers.count - 1 { AmbientRowDivider() }
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
             }
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
+        .screenAmbientBackground()
         .navigationTitle("歌手").navigationBarTitleDisplayMode(.inline)
         .onAppear { localPlaylists = LibraryStore.playlists }
     }
@@ -1184,20 +1217,28 @@ private struct LibraryAlbumsScreen: View {
     }
 
     var body: some View {
-        List {
-            if albums.isEmpty {
-                Text("暂无专辑").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary)
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(albums, id: \.self) { album in
-                NavigationLink {
-                    TrackListScreen(title: album, tracks: tracks.filter { $0.album == album }, openPlayer: openPlayer)
-                } label: {
-                    Label(album, systemImage: "square.stack")
+        ScrollView {
+            VStack(spacing: 0) {
+                if albums.isEmpty {
+                    Text("暂无专辑").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary).padding(.top, 28)
+                } else {
+                    AmbientCard {
+                        ForEach(Array(albums.enumerated()), id: \.element) { index, album in
+                            NavigationLink {
+                                TrackListScreen(title: album, tracks: tracks.filter { $0.album == album }, openPlayer: openPlayer)
+                            } label: {
+                                AmbientNavRow(icon: "square.stack", title: album)
+                            }.buttonStyle(.plain)
+                            if index < albums.count - 1 { AmbientRowDivider() }
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
             }
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
+        .screenAmbientBackground()
         .navigationTitle("专辑").navigationBarTitleDisplayMode(.inline)
         .onAppear { localPlaylists = LibraryStore.playlists }
     }
@@ -1297,6 +1338,7 @@ struct LocalPlaylistScreen: View {
     @State private var tracks: [Track] = []
     @State private var rematching = false
     @State private var rematchMessage = ""
+    @State private var editing = false
     private var missingCount: Int { tracks.filter { !$0.canPlay }.count }
     var body: some View {
         GeometryReader { geometry in
@@ -1312,7 +1354,11 @@ struct LocalPlaylistScreen: View {
         .screenAmbientBackground()
         .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { withAnimation(.easeInOut(duration: 0.2)) { editing.toggle() } } label: {
+                    AmbientEditToggleLabel(editing: editing)
+                }
+            }
             if missingCount > 0 {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(rematching ? "匹配中…" : "重新匹配") { Task { await rematchMissing() } }
@@ -1325,27 +1371,50 @@ struct LocalPlaylistScreen: View {
     }
 
     private var portraitList: some View {
-        List {
-            AppleCollectionHeader(title: playlist.name, tracks: tracks, openPlayer: openPlayer)
-                .listRowBackground(Color.clear)
-            if missingCount > 0 {
-                Text("\(missingCount) 首暂无音源，已留在歌单里\(rematchMessage.isEmpty ? "" : "：\(rematchMessage)")")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+        ScrollView {
+            VStack(spacing: 0) {
+                AppleCollectionHeader(title: playlist.name, tracks: tracks, openPlayer: openPlayer)
+                if missingCount > 0 {
+                    Text("\(missingCount) 首暂无音源，已留在歌单里\(rematchMessage.isEmpty ? "" : "：\(rematchMessage)")")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18).padding(.bottom, 10)
+                }
+                if !tracks.isEmpty {
+                    AmbientCard {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                            HStack(spacing: 2) {
+                                if editing {
+                                    Button(role: .destructive) {
+                                        removeTrack(at: index)
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.leading, 8)
+                                    .accessibilityLabel("删除\(track.song)")
+                                }
+                                TrackRow(track: track, index: index + 1, active: !track.canPlay) {
+                                    guard track.canPlay else { player.markUnavailable(track); return }; player.setQueue(tracks, start: track); openPlayer()
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            if index < tracks.count - 1 { AmbientRowDivider(leading: 12) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
             }
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                TrackRow(track: track, index: index + 1, active: !track.canPlay) {
-                    guard track.canPlay else { player.markUnavailable(track); return }; player.setQueue(tracks, start: track); openPlayer()
-                }.listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-            }
-            .onDelete { indexes in
-                tracks.remove(atOffsets: indexes)
-                guard let playlistIndex = LibraryStore.playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
-                var all = LibraryStore.playlists; all[playlistIndex].tracks = tracks; LibraryStore.playlists = all
-            }
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+    }
+
+    private func removeTrack(at index: Int) {
+        guard tracks.indices.contains(index) else { return }
+        tracks.remove(at: index)
+        guard let playlistIndex = LibraryStore.playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
+        var all = LibraryStore.playlists; all[playlistIndex].tracks = tracks; LibraryStore.playlists = all
     }
 
     private var landscapeCoverFlow: some View {
@@ -1397,24 +1466,52 @@ struct FavoriteScreen: View {
     var openPlayer: () -> Void
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var favorites: FavoriteLibrary
+    @State private var editing = false
     var body: some View {
-        List {
-            ForEach(Array(favorites.tracks.enumerated()), id: \.element.id) { index, track in
-                TrackRow(track: track, index: index + 1, active: !track.canPlay) {
-                    guard track.canPlay else { player.markUnavailable(track); return }
-                    player.setQueue(favorites.tracks, start: track)
-                    openPlayer()
+        ScrollView {
+            VStack(spacing: 0) {
+                if favorites.tracks.isEmpty {
+                    Text("暂无喜欢的歌曲").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary).padding(.top, 28)
+                } else {
+                    AmbientCard {
+                        ForEach(Array(favorites.tracks.enumerated()), id: \.element.id) { index, track in
+                            HStack(spacing: 2) {
+                                if editing {
+                                    Button(role: .destructive) {
+                                        favorites.remove(at: IndexSet(integer: index))
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.leading, 8)
+                                    .accessibilityLabel("删除\(track.song)")
+                                }
+                                TrackRow(track: track, index: index + 1, active: !track.canPlay) {
+                                    guard track.canPlay else { player.markUnavailable(track); return }
+                                    player.setQueue(favorites.tracks, start: track)
+                                    openPlayer()
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            if index < favorites.tracks.count - 1 { AmbientRowDivider(leading: 12) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             }
-            .onDelete(perform: favorites.remove)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .screenAmbientBackground()
         .navigationTitle("喜欢的歌曲")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { withAnimation(.easeInOut(duration: 0.2)) { editing.toggle() } } label: {
+                    AmbientEditToggleLabel(editing: editing)
+                }
+            }
+        }
         .onAppear { favorites.refresh() }
     }
 }
@@ -1487,87 +1584,122 @@ struct AudioSettingsScreen: View {
     private let bandLabels = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
 
     var body: some View {
-        List {
-            Section("音质") {
-                Picker("音质", selection: Binding(
-                    get: { player.qualityTier },
-                    set: { player.setQualityTier($0) })) {
-                    Text("标准").tag(PlaybackQuality.standard)
-                    Text("高品").tag(PlaybackQuality.high)
-                    Text("无损").tag(PlaybackQuality.lossless)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                AmbientSectionHeader(title: "音质")
+                AmbientCard {
+                    HStack {
+                        Text("音质").font(.system(size: 15))
+                        Spacer(minLength: 8)
+                        Picker("音质", selection: Binding(
+                            get: { player.qualityTier },
+                            set: { player.setQualityTier($0) })) {
+                            Text("标准").tag(PlaybackQuality.standard)
+                            Text("高品").tag(PlaybackQuality.high)
+                            Text("无损").tag(PlaybackQuality.lossless)
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.white)
+                        .accessibilityIdentifier("音质选择")
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    AmbientRowDivider(leading: 16)
+                    HStack {
+                        Text("移动网络音质").font(.system(size: 15))
+                        Spacer(minLength: 8)
+                        Picker("移动网络音质", selection: Binding(
+                            get: { player.cellularQualityPreference },
+                            set: { player.setCellularQualityPreference($0) })) {
+                            Text("320k（默认）").tag(CellularQualityPreference.cap320)
+                            Text("跟随 Wi-Fi").tag(CellularQualityPreference.followWifi)
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.white)
+                        .accessibilityIdentifier("移动网络音质选择")
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    AmbientRowDivider(leading: 16)
+                    Text("实际音质由音源决定，界面会按当前歌曲显示小标。")
+                        .font(.caption).foregroundStyle(AppleTokens.Text.secondary)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
                 }
-                .accessibilityIdentifier("音质选择")
-                Picker("移动网络音质", selection: Binding(
-                    get: { player.cellularQualityPreference },
-                    set: { player.setCellularQualityPreference($0) })) {
-                    Text("320k（默认）").tag(CellularQualityPreference.cap320)
-                    Text("跟随 Wi-Fi").tag(CellularQualityPreference.followWifi)
-                }
-                .accessibilityIdentifier("移动网络音质选择")
-                Text("实际音质由音源决定，界面会按当前歌曲显示小标。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("音效") {
-                ForEach(AudioEffectPreset.settingsVisible(debugEnabled: debugEffectEnabled)) { preset in
-                    Button {
-                        player.setEffectPreset(preset)
-                    } label: {
-                        HStack {
-                            Text(preset.rawValue).foregroundStyle(.white)
-                            Spacer()
-                            if player.effectPreset == preset {
-                                Image(systemName: "checkmark").foregroundStyle(Color.white)
+                .padding(.horizontal, 16)
+
+                AmbientSectionHeader(title: "音效")
+                AmbientCard {
+                    ForEach(Array(AudioEffectPreset.settingsVisible(debugEnabled: debugEffectEnabled).enumerated()), id: \.element) { index, preset in
+                        Button {
+                            player.setEffectPreset(preset)
+                        } label: {
+                            HStack {
+                                Text(preset.rawValue).foregroundStyle(.white)
+                                Spacer()
+                                if player.effectPreset == preset {
+                                    Image(systemName: "checkmark").foregroundStyle(Color.white)
+                                }
                             }
+                            .padding(.horizontal, 16).frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("音效-\(preset.rawValue)")
+                        AmbientRowDivider(leading: 16)
                     }
-                    .accessibilityIdentifier("音效-\(preset.rawValue)")
-                }
-                Text(Player.currentAudioRoute() == .headphone ? "当前：耳机版参数" : "当前：外放版参数（耳机插入后自动切换）")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("调试音效（电话音）", isOn: Binding(
-                    get: { debugEffectEnabled },
-                    set: { on in
-                        debugEffectEnabled = on
-                        AudioPreferences.debugEffectEnabled = on
-                        if !on, player.effectPreset == .debugPhone {
-                            player.setEffectPreset(.studio)
-                        }
-                    }))
-                    .tint(Color.white)
-                    .accessibilityIdentifier("调试音效开关")
-                if debugEffectEnabled {
-                    Text("极端 EQ：1kHz 以下深切，听感像电话音。打开后上方列表会出现「电话音（调试）」，切过去若没变化说明音效链未生效。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if player.effectPreset == .custom {
-                Section("自定义均衡器") {
-                    ForEach(Array(zip(bandLabels.indices, bandLabels)), id: \.0) { index, label in
-                        HStack {
-                            Text(label).font(.system(size: 12)).frame(width: 34, alignment: .leading)
-                            Slider(value: Binding(
-                                get: { customGains[index] },
-                                set: { value in
-                                    customGains[index] = value
-                                    player.setCustomGain(at: index, value: value)
-                                }), in: -12...12, step: 1)
-                            Text(String(format: "%+.0f", customGains[index]))
-                                .font(.system(size: 12)).frame(width: 40, alignment: .trailing)
-                        }
-                        .accessibilityIdentifier("均衡器-\(label)")
+                    Text(Player.currentAudioRoute() == .headphone ? "当前：耳机版参数" : "当前：外放版参数（耳机插入后自动切换）")
+                        .font(.caption).foregroundStyle(AppleTokens.Text.secondary)
+                        .padding(.horizontal, 16).padding(.top, 8)
+                    Toggle("调试音效（电话音）", isOn: Binding(
+                        get: { debugEffectEnabled },
+                        set: { on in
+                            debugEffectEnabled = on
+                            AudioPreferences.debugEffectEnabled = on
+                            if !on, player.effectPreset == .debugPhone {
+                                player.setEffectPreset(.studio)
+                            }
+                        }))
+                        .tint(Color.white)
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .accessibilityIdentifier("调试音效开关")
+                    if debugEffectEnabled {
+                        Text("极端 EQ：1kHz 以下深切，听感像电话音。打开后上方列表会出现「电话音（调试）」，切过去若没变化说明音效链未生效。")
+                            .font(.caption).foregroundStyle(AppleTokens.Text.secondary)
+                            .padding(.horizontal, 16).padding(.bottom, 10)
                     }
                 }
-            }
-            Section {
+                .padding(.horizontal, 16)
+
+                if player.effectPreset == .custom {
+                    AmbientSectionHeader(title: "自定义均衡器")
+                    AmbientCard {
+                        ForEach(Array(zip(bandLabels.indices, bandLabels)), id: \.0) { index, label in
+                            HStack {
+                                Text(label).font(.system(size: 12)).frame(width: 34, alignment: .leading)
+                                Slider(value: Binding(
+                                    get: { customGains[index] },
+                                    set: { value in
+                                        customGains[index] = value
+                                        player.setCustomGain(at: index, value: value)
+                                    }), in: -12...12, step: 1)
+                                Text(String(format: "%+.0f", customGains[index]))
+                                    .font(.system(size: 12)).frame(width: 40, alignment: .trailing)
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 40)
+                            .accessibilityIdentifier("均衡器-\(label)")
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+
                 Text(AppVersion.displayString)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppleTokens.Text.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .listRowBackground(Color.clear)
+                    .padding(.top, 8)
                     .accessibilityIdentifier("版本号")
             }
+            .padding(.top, 6)
+            .padding(.bottom, 28)
         }
-        .scrollContentBackground(.hidden)
         .screenAmbientBackground()
         .foregroundStyle(.white)
         .navigationTitle("音频设置")
@@ -2047,23 +2179,51 @@ struct DownloadedScreen: View {
     var openPlayer: () -> Void
     @EnvironmentObject private var player: Player
     @State private var items = DownloadStore.tracks
+    @State private var editing = false
     var body: some View {
-        List {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                TrackRow(track: item.track, index: index + 1) {
-                    player.setQueue(items.map(\.track), start: item.track)
-                    openPlayer()
+        ScrollView {
+            VStack(spacing: 0) {
+                if items.isEmpty {
+                    Text("暂无已下载歌曲").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary).padding(.top, 28)
+                } else {
+                    AmbientCard {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            HStack(spacing: 2) {
+                                if editing {
+                                    Button(role: .destructive) {
+                                        DownloadStore.remove(item)
+                                        items = DownloadStore.tracks
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.leading, 8)
+                                    .accessibilityLabel("删除\(item.track.song)")
+                                }
+                                TrackRow(track: item.track, index: index + 1) {
+                                    player.setQueue(items.map(\.track), start: item.track)
+                                    openPlayer()
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            if index < items.count - 1 { AmbientRowDivider(leading: 12) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             }
-            .onDelete { offsets in
-                for index in offsets { DownloadStore.remove(items[index]) }
-                items = DownloadStore.tracks
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+        .screenAmbientBackground()
+        .navigationTitle("已下载").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { withAnimation(.easeInOut(duration: 0.2)) { editing.toggle() } } label: {
+                    AmbientEditToggleLabel(editing: editing)
+                }
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
-        .navigationTitle("已下载").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
         .onAppear { items = DownloadStore.tracks }
     }
 }

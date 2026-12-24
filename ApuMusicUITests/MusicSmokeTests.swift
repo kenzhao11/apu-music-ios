@@ -20,7 +20,10 @@ final class MusicSmokeTests: XCTestCase {
     /// build21: 从搜索页打开 Hello 并等它进入播放（旧首页入口已移除，
     /// 播放相关断言保持不变，只是入场路径换成搜索标签）。
     private func openHelloFromSearch() {
-        app.buttons["搜索按钮"].tap()
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
+        let searchButton = app.buttons["搜索按钮"]
+        XCTAssertTrue(searchButton.waitForExistence(timeout: 8))
+        searchButton.tap()
         let searchField = app.descendants(matching: .any)["搜索输入框"]
         XCTAssertTrue(searchField.waitForExistence(timeout: 8))
         // 先主动点一下输入框建立焦点，再等键盘：仅依赖 focusOnOpen 在模拟器
@@ -44,11 +47,21 @@ final class MusicSmokeTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.2)
         screenshot("apple-ui-首页-2s")
         XCTAssertTrue(app.buttons["导航-首页"].exists)
+        XCTAssertTrue(app.buttons["导航-阿噗FM"].exists)
         XCTAssertTrue(app.buttons["导航-发现"].exists)
         XCTAssertTrue(app.buttons["导航-资料库"].exists)
-        XCTAssertTrue(app.buttons["搜索按钮"].exists)
-        XCTAssertFalse(app.buttons["导航-FM"].exists, "FM 不再是标签")
-        XCTAssertFalse(app.buttons["导航-搜索"].exists, "搜索改为独立圆钮")
+        let homeTab = app.buttons["导航-首页"]
+        let fmTab = app.buttons["导航-阿噗FM"]
+        let discoverTab = app.buttons["导航-发现"]
+        let libraryTab = app.buttons["导航-资料库"]
+        XCTAssertLessThan(homeTab.frame.minX, fmTab.frame.minX, "Dock 顺序应为 首页、阿噗FM、发现、资料库")
+        XCTAssertLessThan(fmTab.frame.minX, discoverTab.frame.minX)
+        XCTAssertLessThan(discoverTab.frame.minX, libraryTab.frame.minX)
+        XCTAssertFalse(app.buttons["导航-FM"].exists, "Dock 入口应叫 导航-阿噗FM")
+        XCTAssertFalse(app.buttons["导航-搜索"].exists, "搜索不再是 Dock 圆钮")
+        let search = app.buttons["搜索按钮"]
+        XCTAssertTrue(search.exists, "搜索应放在右上角")
+        XCTAssertTrue(search.isHittable, "右上角搜索按钮应可点")
         let fmCard = app.buttons["首页FM卡"]
         XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
         fmCard.tap()
@@ -63,6 +76,23 @@ final class MusicSmokeTests: XCTestCase {
         let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: playPause)
         wait(for: [playing], timeout: 15)
         screenshot("FM入口")
+
+        // build36: 阿噗FM 进入后必须能回首页：Dock 点首页 + 下滑手势 + 左边缘右滑。
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 5))
+        homeTab.tap()
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 8), "点 Dock 首页应返回首页")
+        XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
+        fmCard.tap()
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 12))
+        let pullDown = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+        pullDown.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86)))
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 8), "阿噗FM 下滑手势应返回首页")
+        XCTAssertTrue(fmCard.waitForExistence(timeout: 8))
+        fmCard.tap()
+        XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 12))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+        XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 8), "阿噗FM 左边缘右滑应返回首页")
     }
 
     func testHomeRecommendationsAndSearchResultsAndPlayback() {
@@ -308,7 +338,7 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["发现标题"].waitForExistence(timeout: 5))
         app.buttons["发现返回"].tap()
         XCTAssertTrue(app.staticTexts["阿噗FM"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["导航-FM"].exists, "FM 不应再作为标签出现")
+        XCTAssertTrue(app.buttons["导航-阿噗FM"].waitForExistence(timeout: 5), "阿噗FM 应是 Dock 标签")
     }
 
     func testLibraryImportedPlaylistDetails() {
@@ -317,11 +347,15 @@ final class MusicSmokeTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["导航-资料库"].waitForExistence(timeout: 5))
         app.buttons["导航-资料库"].tap()
-        XCTAssertTrue(app.staticTexts["Spotify 喜欢的歌曲"].waitForExistence(timeout: 12))
+        let importedTitleText = app.staticTexts["Spotify 喜欢的歌曲"]
+        let importedTitleButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Spotify 喜欢的歌曲")).firstMatch
+        let importedTitle = importedTitleText.waitForExistence(timeout: 12) ? importedTitleText : importedTitleButton
+        XCTAssertTrue(importedTitle.waitForExistence(timeout: 4), "资料库应显示最近添加的 Spotify 喜欢的歌曲")
         screenshot("我的收藏")
         screenshot("apple-ui-资料库")
+        // 资料库/已下载列表在 iOS 26 真机上曾被 List 不透明底色盖黑，这里断言背景是封面流动色。
         assertAmbientBackground(app.screenshot(), points: [(0.02, 0.35), (0.98, 0.35), (0.02, 0.62)], page: "资料库")
-        app.staticTexts["Spotify 喜欢的歌曲"].tap()
+        importedTitle.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "播放全部")).firstMatch.waitForExistence(timeout: 8))
         screenshot("歌单详情")
         screenshot("apple-ui-专辑页")

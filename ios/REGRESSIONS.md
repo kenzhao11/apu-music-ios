@@ -1,5 +1,11 @@
 # iOS 已修复问题
 
+## build36：资料库/已下载真机仍黑 + Dock 四标签/搜索右上角 + 阿噗FM 返回（2026-12-24 真机反馈）
+- 根因：build35 只在页面根视图补铺背景，模拟器（iOS 18.5）下 List 透明可见，但真机（iOS 26）`List` 仍铺不透明底色把资料库/已下载等列表页盖黑；阿噗FM 之前是 fullScreenCover 全屏弹层且没有返回入口，进入后无法手势或按钮回首页。
+- 修复：新增 `AmbientListComponents.swift`（`AmbientCard`/`AmbientNavRow`/`AmbientSectionHeader`/`AmbientRowDivider`），把资料库、歌单/歌手/专辑/歌曲列表、本地歌单、已下载、喜欢、音频设置全部改成 ScrollView+玻璃卡片行（与首页/歌单详情同一套 ScrollView 渲染，真机已证彩色），行内编辑保留（编辑/完成切换 + 红减号）；Dock 改四标签 首页、阿噗FM、发现、资料库（`导航-阿噗FM`），搜索移到首页右上角（`搜索按钮`）；首页 FM 卡切到阿噗FM 标签（不再 fullScreenCover），阿噗FM 左上角加返回按钮 `FM返回按钮` 并支持下滑 / 左边缘右滑手势返回首页；阿噗FM 标签内不重复迷你播放条；build 35→36（project.yml 三处）。
+- 回归：`testBuild21TabBarHasThreeTabsDefaultsToFmAndColdStartPlays` 断言 Dock 四标签顺序、搜索在右上角、FM 进/回首页（Dock 按钮 + 下滑 + 左边缘右滑）；`testLibraryImportedPlaylistDetails` 继续断言资料库/歌单详情背景为封面流动色。
+- 验证：待 GitHub Actions（build36 全量 run）；真机待 Ken 安装验证。
+
 ## build35：首页/资料库/歌单/已下载黑底盖住封面流动背景（2026-12-24 真机反馈）
 - 根因：`MusicShell` 虽然挂了全局 `GlobalAmbientBackground`，但 `HomeScreen`/`LibraryScreen` 根视图都是 `NavigationStack`；SwiftUI `NavigationStack` 自带不透明 `systemBackground`（暗色=纯黑），把内容区整片盖黑，只有底部 Dock 区域还能看到背景。真机截图与 run 51573914751 的模拟器截图逐像素一致（内容区 `(0,0,0)`，底部 Dock 外露封面色）；`DiscoverScreen`（无 NavigationStack）和 FM/播放页（自带 `CodaAmbientBackground`）都正常彩色。
 - 修复：`GlobalAmbientBackground.swift` 新增 `ScreenAmbientBackground` / `.screenAmbientBackground()`（在页面根视图内再铺同一套 `GlobalAmbientBackground`，画在 NavigationStack 透明内容之上），应用到首页、资料库、搜索、音乐人、歌单/本地歌单、已下载、喜欢、音频设置、歌单/歌手/专辑/歌曲列表、播放队列与导入歌单页；首页按效果图去掉居中「阿噗音乐」工具栏（搜索走底部圆钮）；资料库/搜索导航栏 tint 改白色（不再默认蓝）。版本 build 34→35（project.yml 三处）。
