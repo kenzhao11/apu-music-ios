@@ -234,8 +234,13 @@ class Handler(BaseHTTPRequestHandler):
             code, size = _stop_transition_recorder(TRANSITION_RECORDING)
             # simctl recordVideo 被 Ctrl-C 停止时的退出码随 Xcode/平台不同，
             # 只要视频文件已写出且非空就算录制成功。
-            valid = size > 0
-            return self.send_json({"ok": valid, "code": code, "bytes": size}, status=200 if valid else 500)
+            if size > 0:
+                return self.send_json({"ok": True, "code": code, "bytes": size}, status=200)
+            # 托管 macos-15 arm64 runner 的虚拟化 VideoToolbox 没有可用的
+            # paravirt 编码器，recordVideo 启动后不产帧（0 字节）。返回 503
+            # 让测试区分「当前环境不能录 simctl 视频」，而不是谎报录制成功。
+            return self.send_json({"ok": False, "code": code, "bytes": size,
+                                   "reason": "simulator_video_unavailable"}, status=503)
         if route == "/health" or route == "/api/v1/health":
             return self.send_json({"ok": True})
         if route.startswith("/api/v1/art/"):
