@@ -38,6 +38,9 @@ final class MusicSmokeTests: XCTestCase {
     func testBuild21TabBarHasThreeTabsDefaultsToFmAndColdStartPlays() {
         XCTAssertTrue(app.staticTexts["首页"].waitForExistence(timeout: 15))
         screenshot("apple-ui-首页")
+        // 真机/模拟器曾整片黑底：NavigationStack 不透明背景盖住 MusicShell 的封面流动背景。
+        // 首页左侧留白处应采到封面色彩，而不是纯黑。
+        assertAmbientBackground(app.screenshot(), points: [(0.02, 0.44), (0.02, 0.52), (0.02, 0.30)], page: "首页")
         Thread.sleep(forTimeInterval: 2.2)
         screenshot("apple-ui-首页-2s")
         XCTAssertTrue(app.buttons["导航-首页"].exists)
@@ -312,10 +315,23 @@ final class MusicSmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Spotify 喜欢的歌曲"].waitForExistence(timeout: 12))
         screenshot("我的收藏")
         screenshot("apple-ui-资料库")
+        assertAmbientBackground(app.screenshot(), points: [(0.02, 0.35), (0.98, 0.35), (0.02, 0.62)], page: "资料库")
         app.staticTexts["Spotify 喜欢的歌曲"].tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "播放全部")).firstMatch.waitForExistence(timeout: 8))
         screenshot("歌单详情")
         screenshot("apple-ui-专辑页")
+        assertAmbientBackground(app.screenshot(), points: [(0.02, 0.30), (0.98, 0.30), (0.02, 0.55)], page: "歌单详情")
+    }
+
+    /// 页面背景必须是封面流动背景（有色），不能是纯黑/灰的系统底色。
+    private func assertAmbientBackground(_ screenshot: XCUIScreenshot, points: [(CGFloat, CGFloat)], page: String) {
+        let samples = points.map { sampleRGB(screenshot.image, nx: $0.0, ny: $0.1) }
+        let vivid = samples.filter { rgb in
+            let high = max(rgb.r, max(rgb.g, rgb.b))
+            let low = min(rgb.r, min(rgb.g, rgb.b))
+            return high >= 24 && high - low >= 8
+        }
+        XCTAssertGreaterThanOrEqual(vivid.count, 1, "\(page) 背景应显示封面流动背景而不是黑色底，采样=\(samples)")
     }
 
     func testBuild24PlayerBackgroundUsesCoverArtMetal() {

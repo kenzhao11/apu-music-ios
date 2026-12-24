@@ -1,5 +1,11 @@
 # iOS 已修复问题
 
+## build35：首页/资料库/歌单/已下载黑底盖住封面流动背景（2026-12-24 真机反馈）
+- 根因：`MusicShell` 虽然挂了全局 `GlobalAmbientBackground`，但 `HomeScreen`/`LibraryScreen` 根视图都是 `NavigationStack`；SwiftUI `NavigationStack` 自带不透明 `systemBackground`（暗色=纯黑），把内容区整片盖黑，只有底部 Dock 区域还能看到背景。真机截图与 run 51573914751 的模拟器截图逐像素一致（内容区 `(0,0,0)`，底部 Dock 外露封面色）；`DiscoverScreen`（无 NavigationStack）和 FM/播放页（自带 `CodaAmbientBackground`）都正常彩色。
+- 修复：`GlobalAmbientBackground.swift` 新增 `ScreenAmbientBackground` / `.screenAmbientBackground()`（在页面根视图内再铺同一套 `GlobalAmbientBackground`，画在 NavigationStack 透明内容之上），应用到首页、资料库、搜索、音乐人、歌单/本地歌单、已下载、喜欢、音频设置、歌单/歌手/专辑/歌曲列表、播放队列与导入歌单页；首页按效果图去掉居中「阿噗音乐」工具栏（搜索走底部圆钮）；资料库/搜索导航栏 tint 改白色（不再默认蓝）。版本 build 34→35（project.yml 三处）。
+- 回归：`MusicSmokeTests` 新增 `assertAmbientBackground`，在首页（`apple-ui-首页`）与资料库/歌单详情截图左侧留白采样，断言背景不是纯黑而是封面流动色；既有截图/交互断言保留。
+- 验证：待 GitHub Actions（build35 全量 run）；真机待 Ken 安装验证。
+
 ## build34：完整合入音频打断恢复修复（2026-12-24）
 - 根因：build34 原合并只带了 `ci/ios-audio-intel`（到 2db264b），缺 build33 分支上的 `e1b64fc`（打断结束后统一走 `play()`，重新布防 FM 看门狗）和 `aa4d19b` 的竞态红测；另外会话激活回调在用户已暂停时仍会 `play()`，媒体服务重置会无条件恢复播放并丢失暂停意图与进度。
 - 修复：合并 `fix/ios-audio-interruption`（`e1b64fc`/`d40cc1d`/`aa4d19b`）；新增 `AudioInterruptionPolicy.shouldContinuePlaybackAfterActivation` 让延迟激活完成时按当前 `wantsPlayback` 决定是否恢复；新增 `AudioInterruptionPolicy.mediaServicesResetPlan` 与 `prepareCurrent(resumePlayback:)`，媒体服务重置重建当前曲时保留暂停意图与播放位置。

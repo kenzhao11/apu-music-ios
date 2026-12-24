@@ -549,7 +549,7 @@ struct PlaylistImportSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(20)
-            .background(Color.clear)
+            .screenAmbientBackground()
             .navigationTitle("导入歌单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

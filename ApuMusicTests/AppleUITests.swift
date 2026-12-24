@@ -50,6 +50,11 @@ final class AppleUITests: XCTestCase {
         let app = try source("ApuMusicApp.swift")
         XCTAssertFalse(app.contains(".background(Color.black)"), "页面级黑底会遮住 GlobalAmbientBackground")
         XCTAssertFalse(app.contains("Color(red: 0.72, green: 0.92, blue: 0.56)"), "仍残留旧绿色强调色")
+        // build35: NavigationStack 自带不透明黑底，页面根视图必须自己铺封面流动背景。
+        let ambient = try source("GlobalAmbientBackground.swift")
+        XCTAssertTrue(ambient.contains("struct ScreenAmbientBackground"), "缺少页面内封面流动背景修饰器")
+        XCTAssertGreaterThanOrEqual(app.components(separatedBy: ".screenAmbientBackground()").count - 1, 10,
+                                    "首页/资料库/歌单/已下载等 NavigationStack 页面都应挂 screenAmbientBackground")
         let coverFlow = try source("CodaCoverFlow.swift")
         XCTAssertFalse(coverFlow.contains(".background(Color.black)"), "横屏封面流不应铺黑底")
         let coverFlowLines = coverFlow.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }

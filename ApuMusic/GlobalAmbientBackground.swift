@@ -63,3 +63,33 @@ struct GlobalAmbientBackground: View {
         .accessibilityIdentifier("GlobalAmbientBackground")
     }
 }
+
+/// 页面内的封面流动背景：SwiftUI `NavigationStack` 自带不透明黑底，会把
+/// `MusicShell` 的 GlobalAmbientBackground 整片盖住（真机与模拟器截图都只剩
+/// 底部 Dock 外露背景，内容区纯黑）。把背景画在 NavigationStack 里面的页面
+/// 根视图上，才能让首页/资料库/歌单/已下载等页面透出 Apple Music 风背景。
+struct ScreenAmbientBackground: ViewModifier {
+    @EnvironmentObject private var player: Player
+    var scrim: Bool = true
+
+    private var artworkURL: URL? {
+        player.current?.artworkURL(tier: "medium") ?? player.current?.artworkURL(tier: "small")
+    }
+
+    func body(content: Content) -> some View {
+        content.background {
+            GlobalAmbientBackground(
+                artworkURL: artworkURL,
+                fallbackURL: nil,
+                isPlaying: player.isPlaying,
+                scrim: scrim
+            )
+        }
+    }
+}
+
+extension View {
+    func screenAmbientBackground(scrim: Bool = true) -> some View {
+        modifier(ScreenAmbientBackground(scrim: scrim))
+    }
+}

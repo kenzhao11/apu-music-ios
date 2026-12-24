@@ -352,24 +352,10 @@ struct HomeScreen: View {
                 await load()
             }
         }
-            .background(Color.clear)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 7) {
-                        Image("ApuMascot").resizable().scaledToFill().frame(width: 24, height: 24)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                        Text("阿噗音乐").font(.system(size: 19, weight: .bold))
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // This page pushes SearchScreen; it must not open a second
-                    // NavigationStack inside a pushed view, or the search bar
-                    // never reaches the visible navigation bar.
-                    Button(action: openSearch) { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("搜索音乐")
-                        .accessibilityIdentifier("搜索音乐")
-                }
-            }
+            .screenAmbientBackground()
+            // 效果图首页顶部只有大标题「首页」+ 头像，没有居中的 App 标题栏；
+            // 搜索入口统一走底部玻璃圆钮（搜索按钮）。
+            .toolbar(.hidden, for: .navigationBar)
         }
         .background(Color.clear)
         .onAppear { recent = RecentTracksStore.load() }
@@ -515,6 +501,7 @@ struct SearchScreen: View {
     var body: some View {
         if embedsNavigationStack {
             NavigationStack { searchContent }
+                .tint(.white)
         } else {
             searchContent
         }
@@ -583,7 +570,7 @@ struct SearchScreen: View {
                     .padding(.horizontal, 16)
                 }
             }
-            .background(Color.clear)
+            .screenAmbientBackground()
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             // 不能在此挂 accessibilityIdentifier("搜索页面")：容器 id 会覆盖子元素
             // （搜索输入框会被改成“搜索页面”，UI 测试与 VoiceOver 都找不到输入框）。
@@ -767,7 +754,7 @@ struct ArtistScreen: View {
         }
         .coordinateSpace(name: "artistScroll")
         .onPreferenceChange(ArtistHeaderOffsetKey.self) { headerY = $0 }
-        .background(Color.clear)
+        .screenAmbientBackground()
         .navigationTitle(headerY < -180 ? artistName : "")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("音乐人页面")
@@ -869,7 +856,7 @@ struct LibraryScreen: View {
                 }
                 .statusBarHidden(geometry.size.width > geometry.size.height)
             }
-            .background(Color.clear)
+            .screenAmbientBackground()
             .navigationTitle("资料库")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -902,6 +889,7 @@ struct LibraryScreen: View {
                 }
             }
         }
+        .tint(.white)
         .accessibilityIdentifier("我的收藏页面")
     }
 
@@ -1111,7 +1099,7 @@ private struct TrackListScreen: View {
                 .listRowBackground(Color.clear)
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -1146,7 +1134,7 @@ private struct LibraryPlaylistsScreen: View {
                 }.accessibilityIdentifier("导入歌单-\(playlist.id)")
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
         .navigationTitle("歌单").navigationBarTitleDisplayMode(.inline)
         .task {
             localPlaylists = LibraryStore.playlists
@@ -1179,7 +1167,7 @@ private struct LibraryArtistsScreen: View {
                 }
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
         .navigationTitle("歌手").navigationBarTitleDisplayMode(.inline)
         .onAppear { localPlaylists = LibraryStore.playlists }
     }
@@ -1209,7 +1197,7 @@ private struct LibraryAlbumsScreen: View {
                 }
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
         .navigationTitle("专辑").navigationBarTitleDisplayMode(.inline)
         .onAppear { localPlaylists = LibraryStore.playlists }
     }
@@ -1244,7 +1232,7 @@ struct PlaylistScreen: View {
             }
             .statusBarHidden(geometry.size.width > geometry.size.height)
         }
-        .background(Color.clear)
+        .screenAmbientBackground()
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("歌单详情")
         .task {
@@ -1321,7 +1309,7 @@ struct LocalPlaylistScreen: View {
             }
             .statusBarHidden(geometry.size.width > geometry.size.height)
         }
-        .background(Color.clear)
+        .screenAmbientBackground()
         .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { EditButton() }
@@ -1423,7 +1411,7 @@ struct FavoriteScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color.clear)
+        .screenAmbientBackground()
         .navigationTitle("喜欢的歌曲")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
@@ -1580,7 +1568,7 @@ struct AudioSettingsScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.clear)
+        .screenAmbientBackground()
         .foregroundStyle(.white)
         .navigationTitle("音频设置")
         .navigationBarTitleDisplayMode(.inline)
@@ -1665,6 +1653,7 @@ struct NowPlayingScreen: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .screenAmbientBackground()
                 .navigationTitle("播放队列")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
@@ -2072,7 +2061,7 @@ struct DownloadedScreen: View {
                 items = DownloadStore.tracks
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.clear)
+        .listStyle(.plain).scrollContentBackground(.hidden).screenAmbientBackground()
         .navigationTitle("已下载").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
         .onAppear { items = DownloadStore.tracks }
