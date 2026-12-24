@@ -4,7 +4,7 @@
 - 根因：`MusicShell` 虽然挂了全局 `GlobalAmbientBackground`，但 `HomeScreen`/`LibraryScreen` 根视图都是 `NavigationStack`；SwiftUI `NavigationStack` 自带不透明 `systemBackground`（暗色=纯黑），把内容区整片盖黑，只有底部 Dock 区域还能看到背景。真机截图与 run 51573914751 的模拟器截图逐像素一致（内容区 `(0,0,0)`，底部 Dock 外露封面色）；`DiscoverScreen`（无 NavigationStack）和 FM/播放页（自带 `CodaAmbientBackground`）都正常彩色。
 - 修复：`GlobalAmbientBackground.swift` 新增 `ScreenAmbientBackground` / `.screenAmbientBackground()`（在页面根视图内再铺同一套 `GlobalAmbientBackground`，画在 NavigationStack 透明内容之上），应用到首页、资料库、搜索、音乐人、歌单/本地歌单、已下载、喜欢、音频设置、歌单/歌手/专辑/歌曲列表、播放队列与导入歌单页；首页按效果图去掉居中「阿噗音乐」工具栏（搜索走底部圆钮）；资料库/搜索导航栏 tint 改白色（不再默认蓝）。版本 build 34→35（project.yml 三处）。
 - 回归：`MusicSmokeTests` 新增 `assertAmbientBackground`，在首页（`apple-ui-首页`）与资料库/歌单详情截图左侧留白采样，断言背景不是纯黑而是封面流动色；既有截图/交互断言保留。
-- 验证：待 GitHub Actions（build35 全量 run）；真机待 Ken 安装验证。
+- 验证：run **51588082276**（commit `0490adb`，workflow_dispatch 全量）**success**：单测 185/185、UI 15/15（共 200）全过；模拟器截图确认首页/资料库/歌单详情/发现/FM/播放页背景均为封面流动色，资料库/搜索导航栏按钮为白色；`ios-package-only` run **51592666257**（main）出 build35 包（`ApuMusic-iOS-0.1.0-build35-0490adb-unsigned.ipa`，Info.plist 0.1.0/35/fr.kdns.kenmusic.apu）。真机待 Ken 安装验证。
 
 ## build34：完整合入音频打断恢复修复（2026-12-24）
 - 根因：build34 原合并只带了 `ci/ios-audio-intel`（到 2db264b），缺 build33 分支上的 `e1b64fc`（打断结束后统一走 `play()`，重新布防 FM 看门狗）和 `aa4d19b` 的竞态红测；另外会话激活回调在用户已暂停时仍会 `play()`，媒体服务重置会无条件恢复播放并丢失暂停意图与进度。
