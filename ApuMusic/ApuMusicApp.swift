@@ -1060,7 +1060,7 @@ struct LibraryScreen: View {
     }
 }
 
-@MainActor @MainActor
+@MainActor
 private func libraryAllTracks(favorites: FavoriteLibrary, localPlaylists: [LocalPlaylist]) -> [Track] {
     var seen = Set<String>()
     var result: [Track] = []
