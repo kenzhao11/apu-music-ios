@@ -1,5 +1,10 @@
 # iOS 已修复问题
 
+## FM 长尾时长保护
+
+- 容器多出超过 15 秒时，FM 用池时长显示进度，到池时长加 10 秒走自然结束流程并记作完成。
+- 回归覆盖长尾边界、真实长歌和缺失池时长。
+
 ## build38：阿噗FM 起播/切歌等待久（预取超时作废 + 旧任务 rev 409 被当坏歌 + 请求缺 FM 参数）
 - 根因（2026-12-24 线上实测）：①上游 `music.zr.wiki` 每流仅 ~60–140 KB/s，而 `quality=high` 部分腾讯歌返回 920kbps FLAC（需 ~115KB/s），首字节还要 2–3.5 秒；②`music.op.wiki` 同一首歌重复建任务会使旧任务 `rev=` 链接失效（HTTP 409「音频版本已更新」/ 404「任务不存在」），客户端旧链接报 409/404 会当 audio error 上报 `fm/fail` 并跳歌；③iOS 后台预取与当前曲 FM 解析 `createTimeoutInterval`/`readyDeadlineSeconds` 只有 8 秒，冷任务（5–20 秒）大量超时作废，且未带 `x-mhub-client: fm`（服务端主源窗口只有 3 秒而非 FM 5 秒）、`query` 不带歌手也缺 `title/artist/duration`。
 - 修复：后台 FM 预取超时放宽到 25s/30s、前台 FM 放宽到 15s/20s；FM `POST /playbacks` 带 `x-mhub-client: fm` 与 `query=歌名 歌手`、`title/artist/album/duration`（普通非 FM 播放请求保持不变）；`handleItemFailure` 识别 HTTP 409/404/410 过期任务链接（错误日志或 NSError `HTTPStatusCode`），清掉本地预取/已建 item 后用 ephemeral 选源重解析一次（每首一次），不上报 `fm/fail`、不直接跳歌。配套云端 `fix/fm-playback-speed`（`/audio` 复用 POST 解析结果与 10 分钟缓存、换源优先直连快源酷狗/JOOX）。build 37→38（project.yml 三处）。
