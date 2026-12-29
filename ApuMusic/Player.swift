@@ -1548,7 +1548,14 @@ final class Player: ObservableObject {
                         self.enqueueFmEvent(FmPlayEvent(spotifyID: track.id, event: .started))
                     }
                 }
-                self.progress.update(position: position, duration: duration.isFinite ? max(duration, 0) : 0)
+                let poolDuration = self.fmActive ? self.current?.duration : nil
+                if engine.timeControlStatus == .playing,
+                   FmDurationGuard.shouldComplete(position: position, mediaDuration: self.loadedItemDuration, poolDuration: poolDuration) {
+                    await self.ended()
+                    return
+                }
+                let displayedDuration = FmDurationGuard.displayDuration(mediaDuration: duration, poolDuration: poolDuration)
+                self.progress.update(position: position, duration: displayedDuration.isFinite ? max(displayedDuration, 0) : 0)
                 self.lyrics.follow(position: position)
                 if let item = engine.currentItem { self.verifyAudioIsComplete(item) }
             }
@@ -1801,7 +1808,9 @@ final class Player: ObservableObject {
             MPMediaItemPropertyTitle: current.song,
             MPMediaItemPropertyArtist: current.singer,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: engine?.currentTime().seconds.finiteNonnegative ?? progress.timing.position,
-            MPMediaItemPropertyPlaybackDuration: loadedItemDuration > 0 ? loadedItemDuration : progress.timing.duration,
+            MPMediaItemPropertyPlaybackDuration: FmDurationGuard.displayDuration(
+                mediaDuration: loadedItemDuration > 0 ? loadedItemDuration : progress.timing.duration,
+                poolDuration: fmActive ? current.duration : nil),
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1 : 0
         ]
         if let lockScreenArtwork { information[MPMediaItemPropertyArtwork] = lockScreenArtwork }
