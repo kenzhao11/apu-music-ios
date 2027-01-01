@@ -58,6 +58,18 @@ struct PlaybackQueue {
         return nil
     }
 
+    mutating func advanceInFixedShuffleRound(repeatsPlaylist: Bool = false) -> Track? {
+        advance(repeatsPlaylist: repeatsPlaylist)
+    }
+
+    mutating func advanceIntoNewShuffleRound() -> Track? {
+        let playableTracks = tracks.filter(\.canPlay).shuffled()
+        guard !playableTracks.isEmpty else { return nil }
+        tracks = playableTracks
+        index = 0
+        return current
+    }
+
     mutating func retreat() -> Track? {
         guard !tracks.isEmpty else { return nil }
         for offset in 1...tracks.count {

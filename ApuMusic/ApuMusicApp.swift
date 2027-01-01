@@ -2184,6 +2184,20 @@ struct DownloadedScreen: View {
                 if items.isEmpty {
                     Text("暂无已下载歌曲").font(.system(size: 14)).foregroundStyle(AppleTokens.Text.secondary).padding(.top, 28)
                 } else {
+                    HStack(spacing: 12) {
+                        Button {
+                            player.playDownloadedQueue(items.map(\.track), shuffled: false)
+                            openPlayer()
+                        } label: { Label("播放全部", systemImage: "play.fill") }
+                        .buttonStyle(ApplePillButtonStyle(prominent: true))
+                        Button {
+                            player.playDownloadedQueue(items.map(\.track), shuffled: true)
+                            openPlayer()
+                        } label: { Label("随机播放", systemImage: "shuffle") }
+                        .buttonStyle(ApplePillButtonStyle())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
                     AmbientCard {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             HStack(spacing: 2) {

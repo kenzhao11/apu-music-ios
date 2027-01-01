@@ -308,6 +308,7 @@ final class Player: ObservableObject {
     private static let logger = Logger(subsystem: "ApuMusic", category: "playback")
     private static let effectLogger = Logger(subsystem: "ApuMusic", category: "effect")
     private var playbackQueue = PlaybackQueue()
+    private var downloadedShuffleRound = false
     private var engine: AVPlayer?
     private var itemStatusObservation: NSKeyValueObservation?
     private var rateObservation: NSKeyValueObservation?
@@ -733,6 +734,7 @@ final class Player: ObservableObject {
             enqueueManualSkipEarlyIfNeeded(switchingFrom: current, to: start.id)
         }
         relinquishFm()
+        downloadedShuffleRound = false
         attemptedFailureIDs.removeAll()
         playbackQueue = PlaybackQueue(tracks: tracks, startingAt: start, excluding: unavailableTrackIDs)
         queue = playbackQueue.tracks
@@ -742,6 +744,14 @@ final class Player: ObservableObject {
             return
         }
         prepareCurrent()
+    }
+
+    func playDownloadedQueue(_ tracks: [Track], shuffled shouldShuffle: Bool) {
+        let orderedTracks = shouldShuffle ? tracks.shuffled() : tracks
+        guard let first = orderedTracks.first else { return }
+        setQueue(orderedTracks, start: first)
+        downloadedShuffleRound = shouldShuffle
+        shuffled = shouldShuffle
     }
 
     // MARK: - FM
@@ -1612,7 +1622,12 @@ final class Player: ObservableObject {
             advanceFm()
             return
         }
-        if shuffled {
+        if downloadedShuffleRound {
+            let next = currentIndex + 1 < queue.count
+                ? playbackQueue.advanceInFixedShuffleRound()
+                : (repeatMode == 1 ? playbackQueue.advanceIntoNewShuffleRound() : nil)
+            guard next != nil else { pause(); return }
+        } else if shuffled {
             guard let randomIndex = playbackQueue.tracks.indices.filter({ playbackQueue.tracks[$0].canPlay }).randomElement(),
                   playbackQueue.advance(shuffledIndex: randomIndex) != nil else { pause(); return }
         } else {
