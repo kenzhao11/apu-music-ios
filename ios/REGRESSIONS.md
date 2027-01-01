@@ -2,7 +2,7 @@
 
 ## 已下载队列播放全部与随机播放（分支 `feat/ios-downloads-play-all`，基于 main `d75823a`）
 - 「已下载」页新增「播放全部」「随机播放」；队列来自实际存在的本地下载文件，顺序播放保留列表顺序，随机入口将本轮完整洗牌后逐首播放，播放页随机状态同步开启。循环关闭时末曲结束停止，循环列表时完整一轮后重新洗牌。列表点歌沿用原队列行为。
-- 回归测试：`DownloadedQueueTests.testDownloadedShuffleQueuePlaysOneFixedPermutationAndRepeatsAfterWholeRound` 覆盖本轮无重复漏播、末曲停止和循环后重洗；`testDownloadedTracksExcludeMissingLocalFilesFromQueueSource` 覆盖下载文件丢失后不进入播放队列。离线本地播放/连续自然续播待 iOS 真机验收。Windows 环境无 Xcode，XCTest 尚未执行。
+- 回归测试：`DownloadedQueueTests.testDownloadedPlaybackModeClosesPreviousShuffleAndBlocksNetworkPrefetch` 覆盖切换到顺序下载播放时关闭旧随机状态，并确认下载队列禁用解析预取；`testDownloadedShuffleQueuePlaysOneFixedPermutationAndRepeatsAfterWholeRound` 覆盖本轮起点、无重复漏播、末曲停止和循环后重新洗牌；`testDownloadedTracksExcludeMissingLocalFilesFromQueueSource` 覆盖下载文件丢失后不进入播放队列。离线本地播放/连续自然续播待 iOS 真机验收。Windows 环境无 Xcode，XCTest 尚未执行。
 - 影响范围：固定随机排列仅由已下载入口开启；搜索和歌单沿用既有逐首随机逻辑。
 
 ## build38：阿噗FM 起播/切歌等待久（预取超时作废 + 旧任务 rev 409 被当坏歌 + 请求缺 FM 参数）

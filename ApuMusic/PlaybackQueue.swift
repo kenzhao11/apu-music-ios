@@ -1,6 +1,28 @@
 import AVFoundation
 import Foundation
 
+struct DownloadedPlaybackMode {
+    private(set) var isActive = false
+    private(set) var usesFixedShuffleRound = false
+
+    var allowsNetworkPrefetch: Bool { !isActive }
+
+    func shouldPrefetchNextTrack(fmActive: Bool, shuffled: Bool, repeatMode: Int) -> Bool {
+        allowsNetworkPrefetch && !fmActive && !shuffled && repeatMode != 2
+    }
+
+    mutating func activate(shuffled: Bool = false) {
+        isActive = true
+        usesFixedShuffleRound = shuffled
+    }
+
+    mutating func clear() {
+        isActive = false
+        usesFixedShuffleRound = false
+    }
+
+}
+
 struct PlaybackQueue {
     private(set) var tracks: [Track]
     private(set) var index: Int

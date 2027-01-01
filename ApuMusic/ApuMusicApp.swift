@@ -2213,7 +2213,7 @@ struct DownloadedScreen: View {
                                     .accessibilityLabel("删除\(item.track.song)")
                                 }
                                 TrackRow(track: item.track, index: index + 1) {
-                                    player.setQueue(items.map(\.track), start: item.track)
+                                    player.setQueue(items.map(\.track), start: item.track, downloadedQueue: true)
                                     openPlayer()
                                 }
                             }

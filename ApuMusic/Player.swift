@@ -308,7 +308,7 @@ final class Player: ObservableObject {
     private static let logger = Logger(subsystem: "ApuMusic", category: "playback")
     private static let effectLogger = Logger(subsystem: "ApuMusic", category: "effect")
     private var playbackQueue = PlaybackQueue()
-    private var downloadedShuffleRound = false
+    private var downloadedPlaybackMode = DownloadedPlaybackMode()
     private var engine: AVPlayer?
     private var itemStatusObservation: NSKeyValueObservation?
     private var rateObservation: NSKeyValueObservation?
@@ -728,13 +728,15 @@ final class Player: ObservableObject {
         }
     }
 
-    func setQueue(_ tracks: [Track], start: Track) {
+    func setQueue(_ tracks: [Track], start: Track, downloadedQueue: Bool = false, downloadedShuffle: Bool? = nil) {
         // A library pick takes the player over: FM stops (single instance).
         if fmActive {
             enqueueManualSkipEarlyIfNeeded(switchingFrom: current, to: start.id)
         }
         relinquishFm()
-        downloadedShuffleRound = false
+        if downloadedQueue { downloadedPlaybackMode.activate(shuffled: downloadedShuffle ?? false) }
+        else { downloadedPlaybackMode.clear() }
+        if let downloadedShuffle { shuffled = downloadedShuffle }
         attemptedFailureIDs.removeAll()
         playbackQueue = PlaybackQueue(tracks: tracks, startingAt: start, excluding: unavailableTrackIDs)
         queue = playbackQueue.tracks
@@ -749,8 +751,15 @@ final class Player: ObservableObject {
     func playDownloadedQueue(_ tracks: [Track], shuffled shouldShuffle: Bool) {
         let orderedTracks = shouldShuffle ? tracks.shuffled() : tracks
         guard let first = orderedTracks.first else { return }
-        setQueue(orderedTracks, start: first)
-        downloadedShuffleRound = shouldShuffle
+        shuffled = shouldShuffle
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchTrackID = nil
+        if let prefetched {
+            primedItems.removeValue(forKey: prefetched.key)
+            self.prefetched = nil
+        }
+        setQueue(orderedTracks, start: first, downloadedQueue: true, downloadedShuffle: shouldShuffle)
         shuffled = shouldShuffle
     }
 
@@ -1622,11 +1631,13 @@ final class Player: ObservableObject {
             advanceFm()
             return
         }
-        if downloadedShuffleRound {
+        if downloadedPlaybackMode.usesFixedShuffleRound {
             let next = currentIndex + 1 < queue.count
                 ? playbackQueue.advanceInFixedShuffleRound()
                 : (repeatMode == 1 ? playbackQueue.advanceIntoNewShuffleRound() : nil)
             guard next != nil else { pause(); return }
+        } else if downloadedPlaybackMode.isActive && !shuffled {
+            guard playbackQueue.advance(repeatsPlaylist: repeatMode == 1) != nil else { pause(); return }
         } else if shuffled {
             guard let randomIndex = playbackQueue.tracks.indices.filter({ playbackQueue.tracks[$0].canPlay }).randomElement(),
                   playbackQueue.advance(shuffledIndex: randomIndex) != nil else { pause(); return }
@@ -1768,7 +1779,7 @@ final class Player: ObservableObject {
     }
 
     private func prefetchNextTrack() {
-        guard !fmActive, !shuffled, repeatMode != 2 else { return }
+        guard downloadedPlaybackMode.shouldPrefetchNextTrack(fmActive: fmActive, shuffled: shuffled, repeatMode: repeatMode) else { return }
         var previewQueue = playbackQueue
         guard let next = previewQueue.advance(repeatsPlaylist: repeatMode == 1),
               next.id != current?.id, !isUnavailable(next) else { return }
