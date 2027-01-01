@@ -734,8 +734,18 @@ final class Player: ObservableObject {
             enqueueManualSkipEarlyIfNeeded(switchingFrom: current, to: start.id)
         }
         relinquishFm()
-        if downloadedQueue { downloadedPlaybackMode.activate(shuffled: downloadedShuffle ?? false) }
-        else { downloadedPlaybackMode.clear() }
+        if downloadedQueue {
+            downloadedPlaybackMode.activate(shuffled: downloadedShuffle ?? false)
+            prefetchTask?.cancel()
+            prefetchTask = nil
+            prefetchTrackID = nil
+            if let prefetched {
+                primedItems.removeValue(forKey: prefetched.key)
+                self.prefetched = nil
+            }
+        } else {
+            downloadedPlaybackMode.clear()
+        }
         if let downloadedShuffle { shuffled = downloadedShuffle }
         attemptedFailureIDs.removeAll()
         playbackQueue = PlaybackQueue(tracks: tracks, startingAt: start, excluding: unavailableTrackIDs)
@@ -752,13 +762,6 @@ final class Player: ObservableObject {
         let orderedTracks = shouldShuffle ? tracks.shuffled() : tracks
         guard let first = orderedTracks.first else { return }
         shuffled = shouldShuffle
-        prefetchTask?.cancel()
-        prefetchTask = nil
-        prefetchTrackID = nil
-        if let prefetched {
-            primedItems.removeValue(forKey: prefetched.key)
-            self.prefetched = nil
-        }
         setQueue(orderedTracks, start: first, downloadedQueue: true, downloadedShuffle: shouldShuffle)
         shuffled = shouldShuffle
     }
