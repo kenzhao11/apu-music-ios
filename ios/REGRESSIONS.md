@@ -4,6 +4,7 @@
 - 「已下载」页新增「播放全部」「随机播放」；队列来自实际存在的本地下载文件，顺序播放保留列表顺序，随机入口将本轮完整洗牌后逐首播放，播放页随机状态同步开启。循环关闭时末曲结束停止，循环列表时完整一轮后重新洗牌。列表点歌沿用原队列行为。
 - 回归测试：`DownloadedQueueTests.testDownloadedPlaybackModeClosesPreviousShuffleAndBlocksNetworkPrefetch` 覆盖切换到顺序下载播放时关闭旧随机状态，并确认下载队列禁用解析预取；`testDownloadedShuffleQueuePlaysOneFixedPermutationAndRepeatsAfterWholeRound` 覆盖本轮起点、无重复漏播、末曲停止和循环后重新洗牌；`testDownloadedTracksExcludeMissingLocalFilesFromQueueSource` 覆盖下载文件丢失后不进入播放队列。离线本地播放/连续自然续播待 iOS 真机验收。Windows 环境无 Xcode，XCTest 尚未执行。
 - 影响范围：固定随机排列仅由已下载入口开启；搜索和歌单沿用既有逐首随机逻辑。
+- CI 验证（2027-01-02）：功能提交 `c2d0180` 的分支 run `53140144649` 通过，192 条单测（含新增 3 条）和 15 条 UI 测试，0 失败、0 跳过。build39 真机离线连续播放待验收。
 
 ## build38：阿噗FM 起播/切歌等待久（预取超时作废 + 旧任务 rev 409 被当坏歌 + 请求缺 FM 参数）
 - 根因（2026-12-24 线上实测）：①上游 `music.zr.wiki` 每流仅 ~60–140 KB/s，而 `quality=high` 部分腾讯歌返回 920kbps FLAC（需 ~115KB/s），首字节还要 2–3.5 秒；②`music.op.wiki` 同一首歌重复建任务会使旧任务 `rev=` 链接失效（HTTP 409「音频版本已更新」/ 404「任务不存在」），客户端旧链接报 409/404 会当 audio error 上报 `fm/fail` 并跳歌；③iOS 后台预取与当前曲 FM 解析 `createTimeoutInterval`/`readyDeadlineSeconds` 只有 8 秒，冷任务（5–20 秒）大量超时作废，且未带 `x-mhub-client: fm`（服务端主源窗口只有 3 秒而非 FM 5 秒）、`query` 不带歌手也缺 `title/artist/duration`。
